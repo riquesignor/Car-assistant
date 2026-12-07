@@ -1,5 +1,9 @@
 package com.example.carinterface.ui.car
 
+import androidx.compose.runtime.mutableLongStateOf
+import org.maplibre.android.style.layers.SymbolLayer
+import kotlin.math.roundToInt
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -96,50 +100,84 @@ fun MapScreen(state: CarState) {
     val p = LocalPalette.current
     val actions = LocalActions.current
     val route = state.route
+    val panels = state.anyPanel
 
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).background(p.mapLand)) {
-        LiveMap(state, interactive = true, modifier = Modifier.fillMaxSize())
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (panels) 8.dp else 0.dp)) {
+        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(p.mapLand)) {
+            LiveMap(state, interactive = true, modifier = Modifier.fillMaxSize())
 
-        when {
-            !state.gpsAllowed -> InfoCard(
-                "Localização desligada",
-                "O mapa, a velocidade e o clima precisam da sua localização.",
-                "Permitir", Modifier.align(Alignment.Center),
-            )
-            !state.hasFix -> InfoCard(
-                "Procurando o GPS…",
-                "Em lugar aberto o sinal chega mais rápido.",
-                null, Modifier.align(Alignment.Center),
-            )
-            route != null -> {
-                Maneuver(state, Modifier.align(Alignment.TopStart).padding(12.dp))
-                Eta(state, route, Modifier.align(Alignment.BottomStart).padding(12.dp))
+            when {
+                !state.gpsAllowed -> InfoCard(
+                    "Localização desligada",
+                    "O mapa, a velocidade e o clima precisam da sua localização.",
+                    "Permitir", Modifier.align(Alignment.Center),
+                )
+                !state.hasFix -> InfoCard(
+                    "Procurando o GPS…",
+                    "Em lugar aberto o sinal chega mais rápido.",
+                    null, Modifier.align(Alignment.Center),
+                )
+                route != null -> {
+                    Maneuver(state, Modifier.align(Alignment.TopStart).padding(10.dp))
+                    Eta(state, route, Modifier.align(Alignment.BottomStart).padding(10.dp))
+                }
+                else -> {
+                    var query by remember { mutableStateOf("") }
+                    val top = query.isNotEmpty() || panels
+                    EmptyCard(state, query, { query = it }, Modifier.align(if (top) Alignment.TopStart else Alignment.Center).padding(10.dp))
+                }
             }
-            else -> {
-                var query by remember { mutableStateOf("") }
-                val top = query.isNotEmpty() || state.anyPanel
-                EmptyCard(state, query, { query = it }, Modifier.align(if (top) Alignment.TopStart else Alignment.Center).padding(12.dp))
+
+            // canto direito: voz do mapa e botões para reabrir música e clima
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RoundIcon(
+                    if (state.navMuted) CarIcons.SpeakerOff else CarIcons.Speaker,
+                    if (state.navMuted) "Ligar a voz do mapa" else "Silenciar a voz do mapa",
+                    { actions.toggleNavVoice() },
+                    42.dp, 20.dp,
+                    bg = if (state.navMuted) p.needle else p.glass,
+                    fg = if (state.navMuted) p.needleInk else p.text,
+                )
+                RoundIcon(CarIcons.Pin, "Salvar este lugar", { actions.markPlace() }, 42.dp, 20.dp, bg = p.glass)
+                if (!state.musicOnMap) RoundIcon(CarIcons.Music, "Mostrar a música", { state.hideMapMusic = false; state.showMusic = true }, 42.dp, 19.dp, bg = p.glass)
+                if (!state.showWeather) RoundIcon(CarIcons.Sun, "Mostrar o clima", { state.showWeather = true }, 42.dp, 19.dp, bg = p.glass)
             }
+
+            SpeedBadge(state, Modifier.align(Alignment.BottomEnd).padding(10.dp))
         }
 
-        // liga/desliga a voz das instruções (abaixo do logo do mapa)
-        RoundIcon(
-            if (state.navMuted) CarIcons.SpeakerOff else CarIcons.Speaker,
-            if (state.navMuted) "Ligar a voz do mapa" else "Silenciar a voz do mapa",
-            { actions.toggleNavVoice() },
-            44.dp, 21.dp,
-            bg = if (state.navMuted) p.needle else p.glass,
-            fg = if (state.navMuted) p.needleInk else p.text,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 12.dp),
-        )
-
-        Column(
-            Modifier.align(Alignment.BottomEnd).padding(12.dp).width(262.dp).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+        // painéis ao lado: o mapa encolhe para eles caberem sem tampar a rota
+        androidx.compose.animation.AnimatedVisibility(
+            visible = panels,
+            enter = fadeIn() + androidx.compose.animation.expandHorizontally(),
+            exit = fadeOut() + androidx.compose.animation.shrinkHorizontally(),
         ) {
-            PanelVisibility(state.musicOnMap) { MusicFloat(state) }
-            PanelVisibility(state.showWeather) { WeatherFloat(state) }
+            Column(
+                Modifier.width(224.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (state.call != null) CallCard(state, compact = true)
+                PanelVisibility(state.musicOnMap) { MusicFloat(state) }
+                PanelVisibility(state.showWeather) { WeatherFloat(state) }
+            }
         }
+    }
+}
+
+/** Velocidade pequena no canto do mapa. */
+@Composable
+private fun SpeedBadge(state: CarState, modifier: Modifier) {
+    val p = LocalPalette.current
+    Column(
+        modifier.size(64.dp).clip(CircleShape).background(p.glass).border(2.dp, if (state.moving) p.needle else p.line, CircleShape),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        T("${state.speed.roundToInt()}", 22.sp, weight = FontWeight.Bold)
+        T("km/h", 10.sp, p.muted)
     }
 }
 
@@ -156,6 +194,9 @@ fun LiveMap(state: CarState, interactive: Boolean, modifier: Modifier) {
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var fitted by remember { mutableIntStateOf(-1) }
+    // modo navegação: a câmera segue o carro, inclinada e girada para a direção em que ele anda (como no Maps)
+    var follow by remember { mutableStateOf(true) }
+    var touchedAt by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, e ->
@@ -180,7 +221,7 @@ fun LiveMap(state: CarState, interactive: Boolean, modifier: Modifier) {
         mapView.getMapAsync { m ->
             m.uiSettings.apply {
                 setAllGesturesEnabled(interactive)
-                isCompassEnabled = interactive
+                isCompassEnabled = false
                 isLogoEnabled = interactive
                 // a atribuição ao OpenStreetMap fica sempre visível, no canto de cima
                 isAttributionEnabled = true
@@ -188,6 +229,13 @@ fun LiveMap(state: CarState, interactive: Boolean, modifier: Modifier) {
                 attributionGravity = android.view.Gravity.TOP or android.view.Gravity.END
                 setLogoMargins(0, 16, 64, 0)
                 setAttributionMargins(0, 16, 16, 0)
+            }
+            // se o motorista arrastar o mapa, para de seguir por alguns segundos
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    follow = false
+                    touchedAt = System.currentTimeMillis()
+                }
             }
             m.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(state.lat ?: -14.2, state.lon ?: -51.9))
@@ -220,31 +268,60 @@ fun LiveMap(state: CarState, interactive: Boolean, modifier: Modifier) {
             )
             s.addLayer(
                 CircleLayer("car-halo", "car").withProperties(
-                    PropertyFactory.circleColor(sky), PropertyFactory.circleOpacity(0.25f), PropertyFactory.circleRadius(16f),
+                    PropertyFactory.circleColor(sky), PropertyFactory.circleOpacity(0.25f), PropertyFactory.circleRadius(20f),
+                    PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
                 )
             )
+            s.addImage("car-arrow", carArrow(sky))
             s.addLayer(
-                CircleLayer("car-dot", "car").withProperties(
-                    PropertyFactory.circleColor(sky), PropertyFactory.circleRadius(7f),
-                    PropertyFactory.circleStrokeColor(android.graphics.Color.WHITE), PropertyFactory.circleStrokeWidth(2.5f),
+                SymbolLayer("car-dot", "car").withProperties(
+                    PropertyFactory.iconImage("car-arrow"),
+                    PropertyFactory.iconRotate(org.maplibre.android.style.expressions.Expression.get("bearing")),
+                    PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
                 )
             )
             style = s
         }
     }
 
-    // posição do carro
-    LaunchedEffect(style, state.lat, state.lon) {
+    // volta a seguir o carro alguns segundos depois de mexer no mapa
+    LaunchedEffect(follow, touchedAt) {
+        if (!follow) { kotlinx.coroutines.delay(8_000); if (System.currentTimeMillis() - touchedAt >= 7_900) follow = true }
+    }
+
+    // posição do carro e câmera
+    LaunchedEffect(style, state.lat, state.lon, state.bearing, follow, state.route, fitted) {
         val s = style ?: return@LaunchedEffect
         val lat = state.lat ?: return@LaunchedEffect
         val lon = state.lon ?: return@LaunchedEffect
-        s.getSourceAs<GeoJsonSource>("car")?.setGeoJson(Point.fromLngLat(lon, lat))
+        s.getSourceAs<GeoJsonSource>("car")?.setGeoJson(
+            org.maplibre.geojson.Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply { addNumberProperty("bearing", state.bearing) }
+        )
         val m = map ?: return@LaunchedEffect
-        // com rota: enquadra a rota uma vez; depois segue o carro quando ele anda
         val r = state.route
-        if (r == null || (fitted == state.routeStamp && state.moving)) {
-            val zoom = if (r != null) 16.0 else maxOf(m.cameraPosition.zoom, 14.5)
-            m.easeCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom), 800)
+        if (r != null && interactive) {
+            if (!follow || fitted != state.routeStamp) return@LaunchedEffect
+            // carro no terço de baixo da tela, olhando para frente
+            val h = mapView.height.toDouble().coerceAtLeast(1.0)
+            val zoom = when { state.speed > 80 -> 15.6; state.speed > 45 -> 16.4; else -> 17.2 }
+            m.easeCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder().target(LatLng(lat, lon)).zoom(zoom).tilt(55.0).bearing(state.bearing.toDouble())
+                        .padding(0.0, h * 0.42, 0.0, 0.0).build()
+                ),
+                900, false,
+            )
+        } else if (r == null) {
+            m.easeCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder().target(LatLng(lat, lon)).zoom(maxOf(m.cameraPosition.zoom, 14.5)).tilt(0.0).bearing(0.0)
+                        .padding(0.0, 0.0, 0.0, 0.0).build()
+                ),
+                800,
+            )
         }
     }
 
@@ -259,20 +336,52 @@ fun LiveMap(state: CarState, interactive: Boolean, modifier: Modifier) {
         }
         src.setGeoJson(LineString.fromLngLats(r.points.map { (la, lo) -> Point.fromLngLat(lo, la) }))
         if (fitted != state.routeStamp) {
-            fitted = state.routeStamp
             val bounds = LatLngBounds.Builder().apply { r.points.forEach { (la, lo) -> include(LatLng(la, lo)) } }.build()
             map?.easeCamera(CameraUpdateFactory.newLatLngBounds(bounds, 80, 120, 80, 120), 900)
+            kotlinx.coroutines.delay(3_000)
+            follow = true
+            fitted = state.routeStamp
         }
     }
 
-    AndroidView(
-        factory = {
-            mapView.apply {
-                if (!interactive) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            }
-        },
-        modifier = modifier,
-    )
+    Box(modifier) {
+        AndroidView(
+            factory = {
+                mapView.apply {
+                    if (!interactive) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (interactive && state.route != null && !follow) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp).clip(RoundedCornerShape(50)).background(p.text)
+                    .clickable { follow = true }.padding(horizontal = 18.dp, vertical = 11.dp)
+            ) { T("Centralizar", 15.sp, p.bg, FontWeight.Medium) }
+        }
+    }
+}
+
+/** Seta do carro (aponta para cima; o mapa gira conforme a direção). */
+private fun carArrow(color: Int): android.graphics.Bitmap {
+    val size = 72
+    val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val path = android.graphics.Path().apply {
+        moveTo(size * .5f, size * .08f)
+        lineTo(size * .86f, size * .88f)
+        lineTo(size * .5f, size * .68f)
+        lineTo(size * .14f, size * .88f)
+        close()
+    }
+    val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = android.graphics.Color.WHITE; style = android.graphics.Paint.Style.STROKE; strokeWidth = 5f
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    c.drawPath(path, fill)
+    c.drawPath(path, stroke)
+    return bmp
 }
 
 @Composable
@@ -417,7 +526,7 @@ private fun EmptyCard(state: CarState, query: String, onQuery: (String) -> Unit,
         if (query.isEmpty()) {
             Spacer(Modifier.height(12.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Casa", "Trabalho").forEach { Chip(it, { actions.navigate(it) }) }
+                (listOf("Casa", "Trabalho") + state.savedPlaces.take(4).map { it.name }).forEach { Chip(it, { actions.navigate(it) }) }
             }
         } else {
             Spacer(Modifier.height(8.dp))
@@ -457,21 +566,22 @@ private fun MusicFloat(state: CarState) {
     val p = LocalPalette.current
     val np = state.nowPlaying
     Column(
-        Modifier.fillMaxWidth().clip(glassShape).background(p.glass).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().clip(glassShape).background(p.glass).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AlbumArt(Modifier.size(46.dp), 12, np?.art)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumArt(Modifier.size(38.dp), 10, np?.art)
             Column(Modifier.weight(1f)) {
-                T(np?.title ?: "Nada tocando", 16.sp, weight = FontWeight.Medium, maxLines = 1)
-                T(np?.artist ?: "Peça uma música", 13.sp, p.muted, maxLines = 1)
+                T(np?.title ?: "Nada tocando", 14.sp, weight = FontWeight.Medium, maxLines = 1)
+                T(np?.artist ?: "Peça uma música", 12.sp, p.muted, maxLines = 1)
             }
-            RoundIcon(CarIcons.Close, "Fechar música", { state.showMusic = false; state.hideMapMusic = true }, 30.dp, 16.dp, p.surface2, p.muted, null)
+            RoundIcon(CarIcons.Close, "Fechar música", { state.showMusic = false; state.hideMapMusic = true }, 26.dp, 14.dp, p.surface2, p.muted, null)
         }
         if (np != null && np.durationMs > 0) {
             SeekBar(state.positionMs, np.durationMs, p.surface2, p.needle, Modifier.fillMaxWidth())
         }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Transport(state, p.text, p.text, p.bg) }
+        Transport(state, p.text, p.text, p.bg, small = true)
     }
 }
 

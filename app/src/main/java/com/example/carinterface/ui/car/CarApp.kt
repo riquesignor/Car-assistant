@@ -91,16 +91,25 @@ fun CarApp(state: CarState, prefs: SettingsStore, actions: CarActions, onMic: ()
         if (state.toastStamp > 0) { delay(2200); state.toast = null }
     }
 
+    // velocímetro só no início; nas outras telas fica um menu fino na lateral (no mapa, a velocidade vira um selo)
+    val withDial = state.screen == Screen.Home || state.screen == Screen.Weather
+    val fullscreen = state.screen == Screen.Media && state.videoFullscreen
+    val compact = !withDial
+
     CompositionLocalProvider(LocalPalette provides p, LocalActions provides actions) {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(p.bg)
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = if (compact) 8.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp)
         ) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Rail(state, onMic, Modifier.width(200.dp).fillMaxHeight())
+                when {
+                    fullscreen -> Unit
+                    withDial -> Rail(state, onMic, Modifier.width(168.dp).fillMaxHeight())
+                    else -> SideBar(state, onMic, Modifier.width(52.dp).fillMaxHeight())
+                }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     AnimatedContent(
                         targetState = state.screen,
@@ -115,6 +124,15 @@ fun CarApp(state: CarState, prefs: SettingsStore, actions: CarActions, onMic: ()
                             Screen.Music -> MusicScreen(state)
                             Screen.Weather -> WeatherScreen(state)
                         }
+                    }
+                    // ligação aparece por cima nas outras telas; no mapa ela fica no painel lateral
+                    if (state.screen != Screen.Map) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = state.call != null,
+                            enter = fadeIn() + slideInVertically { -it },
+                            exit = fadeOut(),
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).width(360.dp),
+                        ) { CallCard(state) }
                     }
                     VoiceSheet(state, Modifier.align(Alignment.BottomCenter))
                     androidx.compose.animation.AnimatedVisibility(
@@ -145,34 +163,21 @@ private fun Rail(state: CarState, onMic: () -> Unit, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Dial(state.speed, state.listening, onMic)
         Spacer(Modifier.height(14.dp))
-        T(SimpleDateFormat("HH:mm", ptBR).format(Date(now)), 26.sp, weight = FontWeight.Medium)
+        T(SimpleDateFormat("HH:mm", ptBR).format(Date(now)), 24.sp, weight = FontWeight.Medium)
         T(SimpleDateFormat("EEE, d 'de' MMM", ptBR).format(Date(now)), 13.sp, p.muted)
         Spacer(Modifier.weight(1f))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.rail).padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            listOf(
-                Triple(Screen.Home, CarIcons.Home, "Início"),
-                Triple(Screen.Map, CarIcons.Nav, "Mapa"),
-                Triple(Screen.Music, CarIcons.Music, "Músicas"),
-                Triple(Screen.Media, CarIcons.PlayBox, "Vídeo"),
-                Triple(Screen.Settings, CarIcons.Tune, "Ajustes"),
-            ).forEach { (screen, icon, label) ->
-                val active = state.screen == screen || (screen == Screen.Home && state.screen == Screen.Weather)
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(if (active) p.surface2 else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { state.screen = screen },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(icon, label, tint = if (active) p.text else p.muted, modifier = Modifier.size(21.dp))
-                }
-            }
-        }
+        NavButtons(state, vertical = false, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Menu fino na lateral esquerda, centralizado, com o microfone embaixo. */
+@Composable
+private fun SideBar(state: CarState, onMic: () -> Unit, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.weight(1f))
+        NavButtons(state, vertical = true)
+        Spacer(Modifier.weight(1f))
+        MicButton(state.listening, onMic, Modifier, small = true)
     }
 }
 
@@ -192,7 +197,7 @@ private fun Dial(speed: Float, listening: Boolean, onMic: () -> Unit) {
     }
     val shown = if (sweeping) sweep.value else animated
 
-    Box(Modifier.size(180.dp)) {
+    Box(Modifier.size(146.dp)) {
         Canvas(Modifier.fillMaxSize()) {
             val s = size.minDimension / 200f
             val c = center
@@ -227,22 +232,24 @@ private fun Dial(speed: Float, listening: Boolean, onMic: () -> Unit) {
             drawCircle(p.text, 3.8f * s, tip)
         }
         androidx.compose.foundation.layout.Column(
-            Modifier.align(Alignment.Center).padding(bottom = 24.dp),
+            Modifier.align(Alignment.Center).padding(bottom = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            T("${shown.roundToInt()}", 56.sp, weight = FontWeight.Medium)
+            T("${shown.roundToInt()}", 44.sp, weight = FontWeight.Medium)
             T("km/h", 13.sp, p.muted)
         }
-        MicButton(listening, onMic, Modifier.align(Alignment.BottomCenter).offset(y = 6.dp))
+        MicButton(listening, onMic, Modifier.align(Alignment.BottomCenter).offset(y = 8.dp), small = true)
     }
 }
 
 @Composable
-private fun MicButton(listening: Boolean, onClick: () -> Unit, modifier: Modifier) {
+fun MicButton(listening: Boolean, onClick: () -> Unit, modifier: Modifier, small: Boolean = false) {
+    val outer = if (small) 64.dp else 84.dp
+    val inner = if (small) 50.dp else 64.dp
     val p = LocalPalette.current
     val pulse = rememberInfiniteTransition(label = "pulse")
     val halo by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "halo")
-    Box(modifier.size(84.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.size(outer), contentAlignment = Alignment.Center) {
         if (listening) {
             Canvas(Modifier.fillMaxSize()) {
                 drawCircle(p.needle.copy(alpha = .45f * (1 - halo)), radius = size.minDimension / 2 * (0.75f + 0.25f * halo))
@@ -250,7 +257,7 @@ private fun MicButton(listening: Boolean, onClick: () -> Unit, modifier: Modifie
         }
         Box(
             Modifier
-                .size(64.dp)
+                .size(inner)
                 .clip(CircleShape)
                 .background(p.bg)
                 .padding(4.dp)
@@ -259,7 +266,7 @@ private fun MicButton(listening: Boolean, onClick: () -> Unit, modifier: Modifie
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(CarIcons.Mic, "Falar com o assistente", tint = p.needleInk, modifier = Modifier.size(26.dp))
+            Icon(CarIcons.Mic, "Falar com o assistente", tint = p.needleInk, modifier = Modifier.size(if (small) 22.dp else 26.dp))
         }
     }
 }

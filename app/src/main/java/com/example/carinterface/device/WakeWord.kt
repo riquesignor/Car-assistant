@@ -99,8 +99,8 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
 
     /** Solta o microfone (por exemplo, enquanto o reconhecedor do Google está ouvindo o comando). */
     fun pause() {
+        // não chamar recognizer.reset() aqui: o Vosk está decodificando em outra thread e isso derruba o app
         service?.setPause(true)
-        recognizer?.reset()
     }
 
     fun resume() { if (service == null) start() else service?.setPause(false) }

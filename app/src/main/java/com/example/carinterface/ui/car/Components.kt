@@ -98,11 +98,11 @@ fun Chip(text: String, onClick: () -> Unit, hint: String? = null) {
             .background(p.surface2)
             .border(1.dp, p.line, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        T(text, 14.sp, weight = FontWeight.Medium, maxLines = 1)
+        T(text, 16.sp, weight = FontWeight.Medium, maxLines = 1)
         if (hint != null) T(hint, 13.sp, p.muted, maxLines = 1)
     }
 }
@@ -185,16 +185,53 @@ fun SeekBar(
 
 /** Controles de música: anterior, tocar/pausar, próxima. */
 @Composable
-fun Transport(state: CarState, fg: Color, mainBg: Color, mainFg: Color) {
+fun Transport(state: CarState, fg: Color, mainBg: Color, mainFg: Color, small: Boolean = false) {
     val actions = LocalActions.current
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(CarIcons.Prev, "Faixa anterior", { actions.previous() }, 40.dp, 20.dp, Color.Transparent, fg, null)
+    val side = if (small) 34.dp else 50.dp
+    val main = if (small) 40.dp else 58.dp
+    val icon = if (small) 18.dp else 24.dp
+    Row(horizontalArrangement = Arrangement.spacedBy(if (small) 2.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundIcon(CarIcons.Prev, "Faixa anterior", { actions.previous() }, side, icon, Color.Transparent, fg, null)
         RoundIcon(
             if (state.playing) CarIcons.Pause else CarIcons.Play,
             "Pausar ou tocar",
             { actions.playPause() },
-            46.dp, 20.dp, mainBg, mainFg, null,
+            main, icon, mainBg, mainFg, null,
         )
-        RoundIcon(CarIcons.Next, "Próxima faixa", { actions.next() }, 40.dp, 20.dp, Color.Transparent, fg, null)
+        RoundIcon(CarIcons.Next, "Próxima faixa", { actions.next() }, side, icon, Color.Transparent, fg, null)
+    }
+}
+
+/** Botões das telas. Em linha no velocímetro; em coluna na lateral do mapa. */
+@Composable
+fun NavButtons(state: CarState, vertical: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val items = listOf(
+        Triple(Screen.Home, CarIcons.Home, "Início"),
+        Triple(Screen.Map, CarIcons.Nav, "Mapa"),
+        Triple(Screen.Music, CarIcons.Music, "Músicas"),
+        Triple(Screen.Media, CarIcons.PlayBox, "Vídeo"),
+        Triple(Screen.Settings, CarIcons.Tune, "Ajustes"),
+    )
+    @Composable
+    fun Item(screen: Screen, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, m: Modifier) {
+        val active = state.screen == screen || (screen == Screen.Home && state.screen == Screen.Weather)
+        Box(
+            m.clip(RoundedCornerShape(15.dp))
+                .background(if (active) p.surface2 else Color.Transparent)
+                .clickable { state.videoFullscreen = false; state.screen = screen },
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, label, tint = if (active) p.text else p.muted, modifier = Modifier.size(21.dp)) }
+    }
+    if (vertical) {
+        Column(
+            modifier.clip(RoundedCornerShape(20.dp)).background(p.glass).border(1.dp, p.line, RoundedCornerShape(20.dp)).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) { items.forEach { (s, i, l) -> Item(s, i, l, Modifier.size(42.dp)) } }
+    } else {
+        Row(
+            modifier.clip(RoundedCornerShape(20.dp)).background(p.rail).padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) { items.forEach { (s, i, l) -> Item(s, i, l, Modifier.weight(1f).height(48.dp)) } }
     }
 }

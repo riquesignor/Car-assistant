@@ -18,7 +18,13 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.telecom.TelecomManager
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
+import com.example.carinterface.ui.car.CallInfo
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.ContactsContract
@@ -39,6 +45,10 @@ import com.example.carinterface.data.PlayResult
 import com.example.carinterface.data.SpotifyClient
 import com.example.carinterface.data.SpotifyItem
 import com.example.carinterface.data.fetchForecast
+import com.example.carinterface.data.NewsItem
+import com.example.carinterface.data.PlaceBook
+import com.example.carinterface.data.fetchNewsItems
+import com.example.carinterface.data.reversePlace
 import com.example.carinterface.data.readAgenda
 import com.example.carinterface.data.searchPlaces as searchPlacesApi
 import org.json.JSONArray
@@ -99,6 +109,7 @@ class CarController(
         jobs += scope.launch { loop(10 * 60_000) { refreshAgenda() } }
         state.navMuted = store.getBoolean("navMute", false)
         state.spotifyConnected = spotify.connected
+        state.savedPlaces = places.saved
         loadHistory()
     }
 
@@ -113,6 +124,63 @@ class CarController(
         if (!state.gpsAllowed && hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) startLocation()
         if (!state.mediaAccess) startMedia()
         refreshAgenda()
+        startCallWatch()
+    }
+
+    /* ============================== ligações ============================== */
+
+    private val telephony by lazy { ctx.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager }
+    private val telecom by lazy { ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager }
+    private var callWatching = false
+    /** nome de quem estamos chamando ou de quem está ligando (vem da notificação do discador) */
+    private var callerName: String? = null
+
+    private fun startCallWatch() {
+        state.phoneAllowed = hasPerm(Manifest.permission.READ_PHONE_STATE)
+        MediaListener.onCaller = { name -> ContextCompat.getMainExecutor(ctx).execute { callerName = name; state.call?.let { state.call = it.copy(name = name) } } }
+        if (callWatching || !state.phoneAllowed) return
+        callWatching = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            telephony.registerTelephonyCallback(ctx.mainExecutor, object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                override fun onCallStateChanged(s: Int) = onCallState(s)
+            })
+        } else {
+            @Suppress("DEPRECATION")
+            telephony.listen(object : PhoneStateListener() {
+                @Deprecated("Deprecated in Java")
+                override fun onCallStateChanged(s: Int, phoneNumber: String?) = onCallState(s)
+            }, PhoneStateListener.LISTEN_CALL_STATE)
+        }
+    }
+
+    private fun onCallState(s: Int) {
+        val now = System.currentTimeMillis()
+        when (s) {
+            TelephonyManager.CALL_STATE_RINGING -> state.call = CallInfo(true, callerName, now)
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                val c = state.call
+                state.call = CallInfo(false, c?.name ?: callerName, if (c == null || c.ringing) now else c.since)
+                bringBack(1_200) // a tela do discador vira notificação; o painel continua na frente
+            }
+            else -> { state.call = null; callerName = null }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun answerCall() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasPerm(Manifest.permission.ANSWER_PHONE_CALLS)) {
+            runCatching { telecom.acceptRingingCall() }.onFailure { state.showToast("Não deu para atender por aqui") }
+        } else askPermissions()
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun endCall() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasPerm(Manifest.permission.ANSWER_PHONE_CALLS)) {
+            runCatching { telecom.endCall() }.onFailure { state.showToast("Não deu para desligar por aqui") }
+        } else {
+            state.showToast("Desligue pelo telefone")
+            askPermissions()
+        }
     }
 
     private suspend fun loop(everyMs: Long, block: suspend () -> Unit) {
@@ -187,12 +255,28 @@ class CarController(
         state.speed = kmh.coerceIn(0f, 250f)
         state.lat = loc.latitude
         state.lon = loc.longitude
-        if (loc.hasBearing()) state.bearing = loc.bearing
+        if (loc.hasBearing() && kmh > 8) state.bearing = loc.bearing
+        else state.route?.let { r -> routeBearing(r, loc)?.let { state.bearing = it } }
         lastFix = loc
         lastFixAt = now
 
         if (weatherAt == null || weatherAt!!.distanceTo(loc) > 3_000) scope.launch { maybeRefreshWeather(force = true) }
         updateNavigation(loc)
+        trackStop(loc, state.speed)
+    }
+
+    /** Direção da rota a partir de onde o carro está (para a câmera olhar para frente mesmo parado). */
+    private fun routeBearing(r: NavRoute, loc: Location): Float? {
+        if (r.points.size < 2) return null
+        var best = 0
+        var bestD = Double.MAX_VALUE
+        r.points.forEachIndexed { i, (la, lo) ->
+            val d = distanceM(loc.latitude, loc.longitude, la, lo)
+            if (d < bestD) { bestD = d; best = i }
+        }
+        val ahead = r.points.drop(best).firstOrNull { (la, lo) -> distanceM(loc.latitude, loc.longitude, la, lo) > 25 } ?: return null
+        val target = Location("").apply { latitude = ahead.first; longitude = ahead.second }
+        return (loc.bearingTo(target) + 360f) % 360f
     }
 
     /* ============================ dados de fora ============================ */
@@ -244,8 +328,69 @@ class CarController(
         state.marketError = ibov == null && usd == null
     }
 
+    private var newsItems: List<NewsItem> = emptyList()
+
     private suspend fun refreshNews() {
-        runCatching { withContext(Dispatchers.IO) { fetchNews() } }.onSuccess { if (it.isNotEmpty()) state.news = it }
+        runCatching { withContext(Dispatchers.IO) { fetchNewsItems() } }.onSuccess {
+            if (it.isNotEmpty()) { newsItems = it; state.news = it.map { n -> n.title } }
+        }
+    }
+
+    /** Manchetes para a assistente: título e um resumo curto. */
+    private fun newsText(limit: Int = 6): String =
+        newsItems.take(limit).joinToString("\n") { "- ${it.title}${if (it.summary.isNotBlank()) ": ${it.summary}" else ""}" }
+
+    /* ============================ lugares ============================ */
+
+    private val places by lazy { PlaceBook(store) }
+    /** esperando o nome do lugar que o motorista pediu para salvar */
+    private var pendingSpot: Pair<Double, Double>? = null
+    private var listenAfterSpeech = false
+    private var stopSince = 0L
+    private var stopAt: Location? = null
+    private var stopLogged = false
+
+    /** A MainActivity pergunta isso quando termina de falar: se sim, já abre o microfone. */
+    fun consumeListenRequest(): Boolean = listenAfterSpeech.also { listenAfterSpeech = false }
+
+    override fun markPlace() {
+        val msg = savePlaceHere(null)
+        state.openVoice()
+        state.reply = msg
+        state.replyStamp++
+        onSpeak(msg)
+    }
+
+    private fun savePlaceHere(name: String?): String {
+        val lat = state.lat ?: return "Ainda estou esperando o sinal do GPS."
+        val lon = state.lon ?: return "Ainda estou esperando o sinal do GPS."
+        val clean = name?.trim()?.trimEnd('.', '!')?.replaceFirstChar { it.uppercase() }
+        if (clean.isNullOrBlank()) {
+            pendingSpot = lat to lon
+            listenAfterSpeech = true
+            return "Qual o nome desse lugar?"
+        }
+        places.save(clean, lat, lon)
+        state.savedPlaces = places.saved
+        return "Salvei $clean. Quando quiser voltar, é só dizer: me leva para $clean."
+    }
+
+    /** Parado por 4 minutos no mesmo lugar: guarda como lugar visitado. */
+    private fun trackStop(loc: Location, kmh: Float) {
+        val now = System.currentTimeMillis()
+        val at = stopAt
+        if (kmh > 6 || at == null || at.distanceTo(loc) > 120) {
+            stopAt = loc; stopSince = now; stopLogged = false
+            return
+        }
+        if (!stopLogged && now - stopSince > 4 * 60_000) {
+            stopLogged = true
+            scope.launch {
+                val name = runCatching { withContext(Dispatchers.IO) { reversePlace(loc.latitude, loc.longitude) } }.getOrNull()
+                    ?: return@launch
+                places.visit(name, loc.latitude, loc.longitude)
+            }
+        }
     }
 
     /* =============================== música ============================== */
@@ -377,22 +522,26 @@ class CarController(
      * 3) abrir o Spotify com a busca e trazer o painel de volta logo depois.
      */
     private suspend fun playMusic(query: String, uri: String? = null): String {
-        val sp = spotifySession()
-        if (sp != null) {
+        musicStartedAt = System.currentTimeMillis()
+        state.showToast("Pedindo para tocar $query…")
+        val ok = "~Tocando $query."
+
+        // 1) Spotify já aberto: manda tocar sem sair do painel e confere se começou mesmo
+        spotifySession()?.let { sp ->
             val actions = sp.playbackState?.actions ?: 0L
-            if (uri != null && actions and PlaybackState.ACTION_PLAY_FROM_URI != 0L) {
-                sp.transportControls.playFromUri(Uri.parse(uri), Bundle()); return "Tocando $query."
-            }
-            if (actions == 0L || actions and PlaybackState.ACTION_PLAY_FROM_SEARCH != 0L) {
-                sp.transportControls.playFromSearch(query, Bundle()); return "Tocando $query."
-            }
+            if (uri != null && actions and PlaybackState.ACTION_PLAY_FROM_URI != 0L) sp.transportControls.playFromUri(Uri.parse(uri), Bundle())
+            else sp.transportControls.playFromSearch(query, Bundle())
+            if (waitPlaying(6_000)) return ok
+            sp.transportControls.play() // às vezes ele carrega a faixa e fica pausado
+            if (waitPlaying(3_000)) return ok
         }
+
+        // 2) Conta conectada: manda pela internet (precisa de Premium)
         if (uri != null && spotify.connected) {
-            when (withContext(Dispatchers.IO) { spotify.play(uri) }) {
-                PlayResult.Ok -> return "Tocando $query."
-                PlayResult.NeedsPremium, PlayResult.NoDevice, PlayResult.Failed -> Unit
-            }
+            if (withContext(Dispatchers.IO) { spotify.play(uri) } == PlayResult.Ok && waitPlaying(5_000)) return ok
         }
+
+        // 3) Abre o Spotify já com a música e traz o painel de volta
         val intent = if (uri != null) Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(SPOTIFY)
         else Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(SearchManager.QUERY, query)
@@ -400,25 +549,65 @@ class CarController(
             setPackage(SPOTIFY)
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
+        try {
             ctx.startActivity(intent)
             bringBack()
-            "Tocando $query no Spotify."
         } catch (_: ActivityNotFoundException) {
-            "O Spotify não está instalado."
+            // sem Spotify: tenta o player que estiver aberto (YouTube Music, Deezer…)
+            media?.transportControls?.playFromSearch(query, Bundle()) ?: return "O Spotify não está instalado."
+            return if (waitPlaying(6_000)) ok else "O player não começou a tocar $query."
         }
+        val started = waitPlaying(8_000) || spotifySession()?.let { it.transportControls.play(); waitPlaying(3_000) } == true
+        return if (started) ok
+        else "Pedi ao Spotify para tocar $query, mas ele não começou. Abra o Spotify e veja se ele toca por lá."
+    }
+
+    /** Espera o Spotify (ou o player atual) entrar em "tocando". */
+    private suspend fun waitPlaying(timeoutMs: Long): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val sp = spotifySession() ?: media
+            if (sp?.playbackState?.state == PlaybackState.STATE_PLAYING) return true
+            delay(300)
+        }
+        return false
     }
 
     /** Volta para o painel depois que o Spotify abriu para começar a tocar. */
-    private fun bringBack() {
+    private fun bringBack(delayMs: Long = 2_500) {
         scope.launch {
-            delay(2_500)
+            delay(delayMs)
             runCatching {
                 ctx.startActivity(
                     Intent(ctx, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
+        }
+    }
+
+    /** Retoma a música (por exemplo, se o reconhecimento de voz a pausou). */
+    fun resumeMusic() {
+        scope.launch {
+            delay(600)
+            val sp = media ?: spotifySession() ?: return@launch
+            if (sp.playbackState?.state != PlaybackState.STATE_PLAYING) sp.transportControls.play()
+        }
+    }
+
+    /** quando pedimos para tocar algo; a fala de confirmação não pode pausar a música que está começando */
+    private var musicStartedAt = 0L
+
+    /**
+     * Chamado quando a fala termina. Se uma música foi pedida há pouco e o player ficou parado
+     * (ele perdeu o áudio enquanto carregava), manda tocar de novo.
+     */
+    fun onSpeechDone() {
+        if (System.currentTimeMillis() - musicStartedAt > 20_000) return
+        scope.launch {
+            delay(700)
+            val sp = spotifySession() ?: media ?: return@launch
+            if (sp.playbackState?.state != PlaybackState.STATE_PLAYING) sp.transportControls.play()
         }
     }
 
@@ -522,10 +711,10 @@ class CarController(
             "Preciso do acesso às notificações para controlar a música. Ative em Ajustes."
         val tc = c.transportControls
         return when (normalize(action)) {
-            "pausar", "pause", "parar" -> { tc.pause(); "Música pausada." }
-            "tocar", "play", "retomar", "continuar" -> { tc.play(); "Voltando a tocar." }
-            "proxima", "next", "pular" -> { tc.skipToNext(); "Próxima música." }
-            "anterior", "previous", "voltar" -> { tc.skipToPrevious(); "Música anterior." }
+            "pausar", "pause", "parar" -> { tc.pause(); "~Música pausada." }
+            "tocar", "play", "retomar", "continuar" -> { tc.play(); "~Voltando a tocar." }
+            "proxima", "next", "pular" -> { tc.skipToNext(); "~Próxima música." }
+            "anterior", "previous", "voltar" -> { tc.skipToPrevious(); "~Música anterior." }
             else -> "Não sei fazer \"$action\" com a música."
         }
     }
@@ -561,6 +750,7 @@ class CarController(
         }
         val (display, number) = best ?: return "Não achei $name nos seus contatos."
         val uri = Uri.parse("tel:" + Uri.encode(number))
+        callerName = display
         return if (hasPerm(Manifest.permission.CALL_PHONE)) {
             ctx.startActivity(Intent(Intent.ACTION_CALL, uri))
             "Ligando para $display."
@@ -588,6 +778,12 @@ class CarController(
             else "Ainda estou esperando o sinal do GPS."
         }
         val key = normalize(dest)
+        if (key !in setOf("casa", "minha casa", "trabalho", "o trabalho", "meu trabalho")) {
+            places.find(dest)?.let { known ->
+                state.routing = true
+                return try { routeTo(known) } catch (_: Exception) { "Não consegui calcular a rota agora. Verifique a internet." } finally { state.routing = false }
+            }
+        }
         val saved = when (key) {
             "casa", "minha casa" -> store.getString("casa").ifBlank { return "Cadastre o endereço de casa nos Ajustes." }
             "trabalho", "o trabalho", "meu trabalho" -> store.getString("trabalho").ifBlank { return "Cadastre o endereço do trabalho nos Ajustes." }
@@ -769,7 +965,22 @@ class CarController(
         state.voiceOpen = true
         state.heard = raw
         state.reply = null
+        // resposta à pergunta "Qual o nome desse lugar?"
+        pendingSpot?.let { (la, lo) ->
+            pendingSpot = null
+            val n = normalize(raw)
+            val msg = if (n in setOf("cancelar", "cancela", "deixa", "nada", "esquece")) "Tudo bem, não salvei."
+            else {
+                val name = raw.replace(Regex("^(?i)(o nome (é|e)|chama|pode chamar de|salva como|coloca|é|e)\\s+"), "").trim()
+                places.save(name.replaceFirstChar { it.uppercase() }, la, lo)
+                state.savedPlaces = places.saved
+                "Salvei ${name.replaceFirstChar { it.uppercase() }}. Quando quiser voltar, é só dizer: me leva para $name."
+            }
+            state.reply = msg; state.replyStamp++; onSpeak(msg)
+            return
+        }
         state.thinking = true
+        val asked = System.currentTimeMillis()
         scope.launch {
             val key = store.getString("gemini")
             val answer = if (key.isNotBlank()) {
@@ -780,9 +991,13 @@ class CarController(
                 rules(raw) ?: "Não entendi. Para conversar livremente, coloque a chave do Gemini nos Ajustes."
             }
             state.thinking = false
-            state.reply = answer
             state.replyStamp++
-            onSpeak(answer)
+            // pedido de música: a própria música é a resposta; falar por cima pausaria o Spotify
+            // ações (tocar, pausar, abrir tela…) não precisam de resposta falada; só o que informa algo
+            val silent = answer.startsWith("~")
+            val text = answer.removePrefix("~")
+            state.reply = text
+            if (!silent && !(musicStartedAt >= asked && text.startsWith("Tocando"))) onSpeak(text)
         }
     }
 
@@ -807,7 +1022,9 @@ class CarController(
                 "${it.title} (${if (it.allDay) fd.format(Date(it.beginMs)) + ", dia todo" else f.format(Date(it.beginMs))}${it.location?.let { l -> ", em $l" } ?: ""})"
             } + ". ")
         }
-        if (state.userName.isNotBlank()) append("O motorista se chama ${state.userName}. ")
+        if (places.saved.isNotEmpty()) append("Lugares salvos pelo motorista (use o nome em navegarPara): ${places.saved.joinToString(", ") { it.name }}. ")
+        places.frequent().takeIf { it.isNotEmpty() }?.let { v -> append("Lugares onde o carro costuma parar: ${v.joinToString(", ") { "${it.name} (${it.count}x)" }}. ") }
+                if (state.userName.isNotBlank()) append("O motorista se chama ${state.userName}. ")
         append("Tela aberta: ${state.screen.name}.")
     }
 
@@ -821,8 +1038,12 @@ class CarController(
         val reply = withContext(Dispatchers.IO) { provider.respond(listOf(Turn(Role.USER, text)), CarTools.todas, context) }
         val results = reply.toolCalls.map { execute(it) }
         // a fala do modelo vem primeiro; se ele só chamou ferramentas, usamos o resultado delas
-        return reply.speech?.trim()?.takeIf { it.isNotEmpty() && results.none { r -> r.startsWith("!") } }
-            ?: results.joinToString(" ") { it.removePrefix("!") }.ifBlank { "Pronto." }
+        val failed = results.filter { it.startsWith("!") }
+        if (failed.isNotEmpty()) return failed.joinToString(" ") { it.removePrefix("!") }
+        // só ações (tocar, pausar, abrir tela…): nada a falar
+        if (results.isNotEmpty() && results.all { it.startsWith("~") }) return "~" + results.joinToString(" ") { it.removePrefix("~") }
+        return reply.speech?.trim()?.takeIf { it.isNotEmpty() }
+            ?: results.joinToString(" ") { it.removePrefix("~") }.ifBlank { "Pronto." }
     }
 
     /** Executa uma ferramenta. Resultado começando com "!" indica falha, que deve ser falada no lugar do texto do modelo. */
@@ -830,26 +1051,49 @@ class CarController(
         fun arg(n: String) = (call.args[n] as? String)?.trim().orEmpty()
         return when (call.name) {
             "navegarPara" -> startRoute(arg("destino")).let { if (it.startsWith("Indo")) it else "!$it" }
-            "encerrarRota" -> { endRoute(); "Rota encerrada." }
+            "encerrarRota" -> { endRoute(); "~Rota encerrada." }
             "tocarMusica" -> playMusic(arg("consulta"))
             "controlarMusica" -> mediaAction(arg("acao"))
-            "ligarPara" -> call(arg("contato")).let { if (it.startsWith("Ligando") || it.startsWith("Abri")) it else "!$it" }
+            "ligarPara" -> call(arg("contato")).let { if (it.startsWith("Ligando") || it.startsWith("Abri")) "~$it" else "!$it" }
             "abrirTela" -> openScreen(arg("tela"))
-            "mudarTema" -> { val day = normalize(arg("modo")) in setOf("dia", "claro"); state.night = !day; if (day) "Modo dia." else "Modo noite." }
+            "tocarVideo" -> playVideo(arg("busca"))
+            "lerNoticias" -> {
+                if (newsItems.isEmpty()) refreshNews()
+                if (newsItems.isEmpty()) "!Não consegui carregar as notícias agora." else newsText(8)
+            }
+            "salvarLugar" -> savePlaceHere(arg("nome"))
+            "mudarTema" -> { val day = normalize(arg("modo")) in setOf("dia", "claro"); state.night = !day; if (day) "~Modo dia." else "~Modo noite." }
             else -> "!Não sei fazer isso ainda."
         }
     }
 
-    private fun openScreen(name: String): String = when (normalize(name)) {
-        "mapa" -> { state.screen = Screen.Map; "Abrindo o mapa." }
-        "video", "youtube", "netflix" -> {
+    private fun leaveFullscreen() { state.videoFullscreen = false }
+
+    /** Abre o YouTube e toca o primeiro vídeo (da busca, se houver). */
+    private fun playVideo(query: String): String {
+        state.screen = Screen.Media
+        state.videoApp = "youtube"
+        if (state.moving || !state.gpsAllowed) return "O vídeo fica bloqueado enquanto o carro anda."
+        state.videoQuery = query.trim()
+        state.videoStamp++
+        return if (query.isBlank()) "~Tocando o primeiro vídeo." else "~Procurando $query no YouTube."
+    }
+
+    private fun openScreen(name: String): String = when (normalize(name).replace('_', ' ')) {
+        "tela cheia", "video tela cheia" -> {
             state.screen = Screen.Media
-            if (state.moving) "O vídeo fica bloqueado enquanto o carro anda." else "Abrindo o vídeo."
+            if (state.moving) "O vídeo fica bloqueado enquanto o carro anda." else { state.videoFullscreen = true; "~Vídeo em tela cheia." }
         }
-        "ajustes", "configuracoes" -> { state.screen = Screen.Settings; "Abrindo os ajustes." }
-        "musica", "musicas", "spotify" -> { state.screen = Screen.Music; "Abrindo as músicas." }
-        "clima", "previsao", "tempo" -> { openWeather(); "Abrindo a previsão do tempo." }
-        else -> { state.screen = Screen.Home; "Voltando ao início." }
+        "sair da tela cheia", "sair tela cheia" -> { state.videoFullscreen = false; "~Saindo da tela cheia." }
+        "mapa" -> { leaveFullscreen(); state.screen = Screen.Map; "~Abrindo o mapa." }
+        "video", "videos", "youtube", "netflix" -> {
+            state.screen = Screen.Media
+            if (state.moving) "O vídeo fica bloqueado enquanto o carro anda." else "~Abrindo o vídeo."
+        }
+        "ajustes", "configuracoes" -> { leaveFullscreen(); state.screen = Screen.Settings; "~Abrindo os ajustes." }
+        "musica", "musicas", "spotify" -> { leaveFullscreen(); state.screen = Screen.Music; "~Abrindo as músicas." }
+        "clima", "previsao", "tempo" -> { leaveFullscreen(); openWeather(); "~Abrindo a previsão do tempo." }
+        else -> { leaveFullscreen(); state.screen = Screen.Home; "~Voltando ao início." }
     }
 
     /** Comandos sem IA (quando não há chave ou internet). Devolve null se não entendeu. */
@@ -863,6 +1107,20 @@ class CarController(
             if (t.length == raw.length) raw.substring(raw.length - group.length).trim() else group.trim()
 
         if (has("""\b(encerrar|cancelar|parar)\s+(a\s+)?(rota|navegacao)\b""")) { endRoute(); return "Rota encerrada." }
+        find("""\b(?:salva|salvar|marca|marcar|guarda|guardar)\s+(?:esse|este|o|aqui|meu)?\s*(?:lugar|local|ponto|endereco)?(?:\s+como\s+(.+))?$""")?.let {
+            if (has("""\b(lugar|local|ponto|aqui|endereco)\b""")) return savePlaceHere(it.groupValues[1].takeIf { g -> g.isNotBlank() }?.let { g -> original(g) })
+        }
+        find("""\b(?:roda|rodar|toca|tocar|coloca|abre|abrir|bota)\s+(?:o\s+)?(?:primeiro\s+)?video(?:\s+(?:de|do|da|sobre)\s+(.+))?$""")?.let {
+            return playVideo(it.groupValues[1].takeIf { g -> g.isNotBlank() }?.let { g -> original(g) } ?: "")
+        }
+        // navegar entre as telas por voz
+        if (has("""\b(sair|fechar|tirar)\s+(da\s+|a\s+)?tela cheia\b""")) return openScreen("sair da tela cheia")
+        if (has("""\btela cheia\b""")) return openScreen("tela cheia")
+        find("""^(?:abr(?:e|ir|a)|mostr(?:a|ar|e)|vai para|ir para|volta(?:r)? (?:para|pra)|vai pra|ir pra)\s+(?:a |o |as |os )?(?:tela (?:de |do |da )?)?(inicio|inicial|mapa|musica|musicas|spotify|clima|previsao|tempo|video|videos|youtube|netflix|ajustes|configuracoes)$""")?.let {
+            return openScreen(if (it.groupValues[1] == "inicial") "inicio" else it.groupValues[1])
+        }
+        if (has("""^(atender|atende)\b""")) { answerCall(); return "Atendendo." }
+        if (has("""^(desligar|desliga|recusar|recusa)( a)?( ligacao| chamada)?$""")) { endCall(); return "Desligando." }
         find("""\b(?:navegar|navegue|me leva|levar|ir|vamos|rota)\s+(?:ate|para|pra|ao|a)\s+(?:o |a |os |as )?(.+)$""")?.let {
             return startRoute(original(it.groupValues[1]))
         }
@@ -890,7 +1148,8 @@ class CarController(
             return if (parts.isEmpty()) "Ainda não carreguei as cotações." else parts.joinToString(", ") + "."
         }
         if (has("""\b(noticia|noticias|manchete)""")) {
-            return state.news.firstOrNull()?.let { "Do g1: $it" } ?: "Ainda não carreguei as notícias."
+            if (state.news.isEmpty()) return "Ainda não carreguei as notícias."
+            return "Principais notícias do g1. " + state.news.take(3).mapIndexed { i, t -> "${i + 1}: $t." }.joinToString(" ")
         }
         if (has("""\b(youtube|netflix|video|filme|serie|assistir)\b""")) return openScreen("video")
         if (has("""\bmapa\b""")) { state.showMusic = false; state.showWeather = false; return openScreen("mapa") }

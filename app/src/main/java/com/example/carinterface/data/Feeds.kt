@@ -250,21 +250,33 @@ fun fetchQuote(symbol: String): Quote {
 
 /* ---------------- Notícias ---------------- */
 
-fun fetchNews(): List<String> {
+data class NewsItem(val title: String, val summary: String)
+
+fun fetchNews(): List<String> = fetchNewsItems().map { it.title }
+
+/** Manchetes do g1 com um resumo curto (para a assistente contar as notícias). */
+fun fetchNewsItems(): List<NewsItem> {
     val xml = httpGet("https://g1.globo.com/rss/g1/")
     val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
-    val titles = mutableListOf<String>()
+    val items = mutableListOf<NewsItem>()
     var inItem = false
-    while (parser.next() != XmlPullParser.END_DOCUMENT && titles.size < 15) {
+    var title = ""
+    var summary = ""
+    while (parser.next() != XmlPullParser.END_DOCUMENT && items.size < 15) {
         when (parser.eventType) {
-            XmlPullParser.START_TAG -> when (parser.name) {
-                "item" -> inItem = true
-                "title" -> if (inItem) parser.nextText().trim().takeIf { it.isNotEmpty() }?.let(titles::add)
+            XmlPullParser.START_TAG -> if (inItem) when (parser.name) {
+                "title" -> title = parser.nextText().trim()
+                "description" -> summary = parser.nextText()
+                    .replace(Regex("<[^>]+>"), " ").replace(Regex("&[a-z#0-9]+;"), " ")
+                    .replace(Regex("\\s+"), " ").trim().take(260)
+            } else if (parser.name == "item") { inItem = true; title = ""; summary = "" }
+            XmlPullParser.END_TAG -> if (parser.name == "item") {
+                inItem = false
+                if (title.isNotEmpty()) items += NewsItem(title, summary)
             }
-            XmlPullParser.END_TAG -> if (parser.name == "item") inItem = false
         }
     }
-    return titles
+    return items
 }
 
 /* ---------------- Endereços e rotas ---------------- */

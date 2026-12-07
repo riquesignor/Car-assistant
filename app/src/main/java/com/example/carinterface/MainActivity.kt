@@ -9,6 +9,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.speech.RecognizerIntent
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.content.pm.PackageManager
@@ -38,12 +40,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var wake: WakeWord
     private var preparingWake = false
 
-    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        state.listening = false
-        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (result.resultCode == RESULT_OK && !text.isNullOrBlank()) controller.command(text)
-        else if (state.heard == null) state.closeVoice()
-    }
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         controller.onResume()
@@ -70,7 +66,14 @@ class MainActivity : ComponentActivity() {
         // enquanto a resposta é falada, a palavra de chamada não escuta (para não ouvir a si mesma)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) { runOnUiThread { wake.pause() } }
-            override fun onDone(utteranceId: String?) { runOnUiThread { releaseFocus(); resumeWake() } }
+            override fun onDone(utteranceId: String?) {
+                runOnUiThread {
+                    releaseFocus()
+                    controller.onSpeechDone()
+                    // a assistente fez uma pergunta ("Qual o nome desse lugar?"): já abre o microfone
+                    if (controller.consumeListenRequest()) listen() else resumeWake()
+                }
+            }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) { runOnUiThread { releaseFocus(); resumeWake() } }
         })
@@ -154,26 +157,105 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.CALL_PHONE,
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.READ_CALENDAR,
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.ANSWER_PHONE_CALLS,
             )
         )
     }
 
+    /* ---------------- ouvir o comando ----------------
+     * Reconhecimento dentro do próprio app (sem a tela e sem o apito do Google).
+     * Enquanto ouve, a música só abaixa o volume; se o sistema pausar, ela volta sozinha.
+     */
+    private var recognizer: SpeechRecognizer? = null
+    private var musicWasPlaying = false
+    private var savedMusicVolume = -1
+    private val beepStreams = intArrayOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM)
+
     private fun listen() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        if (state.listening) { recognizer?.stopListening(); return }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            state.openVoice()
+            state.showToast("Reconhecimento de voz indisponível. Digite o comando.")
+            return
+        }
+        state.openVoice()
+        state.listening = true
+        tts?.stop()
+        // solta o microfone de verdade: com a escuta do "Quinta-feira" aberta, o Google só recebe silêncio
+        wake.stop()
+        musicWasPlaying = state.playing
+        duckMusic(true)
+        muteBeep(true)
+        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(recognitionListener)
+            recognizer = it
+        }
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Quinta-feira ouvindo. Pode falar.")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+        })
+    }
+
+    private fun stopListeningUi() {
+        state.listening = false
+        muteBeep(false)
+        duckMusic(false)
+        if (musicWasPlaying) controller.resumeMusic()
+    }
+
+    private val recognitionListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            // o apito de início já passou: devolve o som do sistema
+            window.decorView.postDelayed({ muteBeep(false) }, 500)
         }
-        try {
-            state.openVoice()
-            state.listening = true
-            tts?.stop()
-            wake.pause()
-            speech.launch(intent)
-        } catch (_: ActivityNotFoundException) {
-            state.listening = false
-            state.showToast("Reconhecimento de voz indisponível. Digite o comando.")
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onPartialResults(partialResults: Bundle?) {
+            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                ?.takeIf { it.isNotBlank() }?.let { state.heard = it }
         }
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+        override fun onResults(results: Bundle?) {
+            stopListeningUi()
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            if (!text.isNullOrBlank()) controller.command(text) else state.closeVoice()
+            resumeWake()
+        }
+        override fun onError(error: Int) {
+            stopListeningUi()
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                state.heard = null
+                state.reply = "Não ouvi nada. Toque no microfone ou diga “Quinta-feira” de novo."
+                state.replyStamp++
+            } else if (error != SpeechRecognizer.ERROR_CLIENT) {
+                state.reply = "O reconhecimento de voz falhou. Verifique a internet."
+                state.replyStamp++
+            }
+            resumeWake()
+        }
+    }
+
+    private fun duckMusic(on: Boolean) {
+        runCatching {
+            if (on) {
+                val v = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                savedMusicVolume = v
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * 0.35f).toInt().coerceAtLeast(1), 0)
+            } else if (savedMusicVolume >= 0) {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusicVolume, 0)
+                savedMusicVolume = -1
+            }
+        }
+    }
+
+    private fun muteBeep(on: Boolean) {
+        val dir = if (on) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+        beepStreams.forEach { s -> runCatching { audio.adjustStreamVolume(s, dir, 0) } }
     }
 
     /* A fala usa o canal de navegação: o Android pausa a música enquanto ela fala e retoma sozinho depois. */
@@ -208,6 +290,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        recognizer?.destroy()
+        duckMusic(false)
+        muteBeep(false)
         controller.stop()
         wake.release()
         tts?.shutdown()

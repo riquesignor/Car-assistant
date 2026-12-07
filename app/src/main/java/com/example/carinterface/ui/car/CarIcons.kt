@@ -48,6 +48,7 @@ object CarIcons {
     val Phone by lazy { icon("phone", "M22 16.9v3a2 2 0 0 1 -2.2 2a19.8 19.8 0 0 1 -8.6 -3.1a19.5 19.5 0 0 1 -6 -6A19.8 19.8 0 0 1 2.1 4.2A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c0.1 0.9 0.4 1.9 0.7 2.8a2 2 0 0 1 -0.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3 -1.3a2 2 0 0 1 2.1 -0.4c0.9 0.3 1.9 0.6 2.8 0.7a2 2 0 0 1 1.7 2z") }
     val MicOff by lazy { icon("micoff", "M3 3l18 18", "M9 9v2a3 3 0 0 0 5.1 2.1", "M15 9.3V5a3 3 0 0 0 -5.9 -0.6", "M17 16.9A7 7 0 0 1 5 11v-1", "M19 10v1a7 7 0 0 1 -0.1 1.2", "M12 18v4") }
     val Speaker by lazy { icon("speaker", "M11 5L6 9H2v6h4l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M19 5a10 10 0 0 1 0 14") }
+    val Pin by lazy { icon("pin", "M12 21s-7 -6.2 -7 -11.5a7 7 0 0 1 14 0c0 5.3 -7 11.5 -7 11.5z", "M14.5 9.5a2.5 2.5 0 1 1 -5 0a2.5 2.5 0 1 1 5 0z") }
     val Close by lazy { icon("close", "M18 6L6 18", "M6 6l12 12") }
     val Turn by lazy { icon("turn", "M6 21v-8a4 4 0 0 1 4 -4h9", "M15 5l4 4l-4 4") }
     val Send by lazy { icon("send", "M4 12h14", "M12 6l6 6l-6 6") }

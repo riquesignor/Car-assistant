@@ -51,51 +51,130 @@ import kotlin.math.roundToInt
 
 /* ---------------- Vídeo ---------------- */
 
+private data class VideoApp(val id: String, val label: String, val url: String)
+
+/** Apps de vídeo que rodam dentro do painel (sem precisar de DRM, que o navegador embutido não tem). */
+private val videoApps = listOf(
+    VideoApp("youtube", "YouTube", "https://m.youtube.com"),
+    VideoApp("twitch", "Twitch", "https://m.twitch.tv"),
+    VideoApp("pluto", "Pluto TV", "https://pluto.tv/br/live-tv"),
+)
+
 @Composable
 fun MediaScreen(state: CarState) {
     val p = LocalPalette.current
-    var tab by remember { mutableStateOf("YouTube") }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("YouTube", "Netflix").forEach { name ->
-                val on = tab == name
+    // sem GPS não dá para saber se o carro está parado: por segurança, bloqueia
+    val locked = state.moving || !state.gpsAllowed
+    LaunchedEffect(locked) { if (locked) state.videoFullscreen = false }
+    val full = state.videoFullscreen
+    val app = videoApps.firstOrNull { it.id == state.videoApp } ?: videoApps.first()
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (full) 0.dp else 10.dp)) {
+        if (!full) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            videoApps.forEach { v ->
+                val on = v.id == app.id
                 Box(
-                    Modifier.clip(RoundedCornerShape(50)).background(if (on) p.text else p.surface2)
-                        .clickable { tab = name }.padding(horizontal = 18.dp, vertical = 9.dp)
-                ) { T(name, 14.sp, if (on) p.bg else p.text, FontWeight.Medium) }
+                    Modifier.size(width = 76.dp, height = 48.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (on) p.surface2 else p.surface)
+                        .border(2.dp, if (on) p.sky else p.line, RoundedCornerShape(16.dp))
+                        .clickable { state.videoApp = v.id },
+                    contentAlignment = Alignment.Center,
+                ) { AppLogo(v.id, Modifier.size(width = 44.dp, height = 30.dp)) }
             }
             Spacer(Modifier.weight(1f))
-            T(
-                when {
-                    !state.gpsAllowed -> "Sem GPS: vídeo bloqueado"
-                    state.moving -> "Carro em movimento, ${state.speed.roundToInt()} km/h"
-                    else -> "Carro parado"
-                },
-                13.sp, if (state.moving || !state.gpsAllowed) p.needle else p.up,
-            )
+            if (locked) T(if (!state.gpsAllowed) "Sem GPS: vídeo bloqueado" else "Carro em movimento", 13.sp, p.needle)
+            else Box(
+                Modifier.height(48.dp).clip(RoundedCornerShape(16.dp)).background(p.surface2)
+                    .clickable { state.videoFullscreen = true }.padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) { T("Tela cheia", 15.sp, weight = FontWeight.Medium) }
         }
-        // sem GPS não dá para saber se o carro está parado: por segurança, bloqueia
-        val locked = state.moving || !state.gpsAllowed
-        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(26.dp)).background(Color.Black)) {
-            if (tab == "YouTube") YouTubeView(locked, Modifier.fillMaxSize()) else NetflixCard(state)
+        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(if (full) 0.dp else 24.dp)).background(Color.Black)) {
+            androidx.compose.runtime.key(app.id) {
+                WebVideo(app, state, locked, { state.videoFullscreen = it }, full, Modifier.fillMaxSize())
+            }
             if (locked) LockOverlay(state)
+            if (full) {
+                // sair da tela cheia: toque aqui ou diga "Quinta-feira, sair da tela cheia"
+                RoundIcon(
+                    CarIcons.Close, "Sair da tela cheia", { state.videoFullscreen = false },
+                    40.dp, 18.dp, Color.Black.copy(alpha = .55f), Color.White, null,
+                    Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+                )
+            }
         }
     }
 }
 
-/** YouTube de verdade dentro do app; pausa sozinho quando o carro anda. */
+/** Logos desenhados (formas simples), para as abas não precisarem de texto. */
+@Composable
+private fun AppLogo(id: String, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width; val h = size.height
+        when (id) {
+            "youtube" -> {
+                drawRoundRect(Color(0xFFFF0033), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * .28f))
+                val tri = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * .40f, h * .28f); lineTo(w * .66f, h * .5f); lineTo(w * .40f, h * .72f); close()
+                }
+                drawPath(tri, Color.White)
+            }
+            "twitch" -> {
+                val purple = Color(0xFF9146FF)
+                val body = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * .26f, 0f); lineTo(w * .82f, 0f); lineTo(w * .82f, h * .62f); lineTo(w * .62f, h * .82f)
+                    lineTo(w * .48f, h * .82f); lineTo(w * .36f, h); lineTo(w * .36f, h * .82f); lineTo(w * .26f, h * .82f); close()
+                }
+                drawPath(body, purple)
+                drawRect(Color.White, androidx.compose.ui.geometry.Offset(w * .46f, h * .2f), androidx.compose.ui.geometry.Size(w * .06f, h * .28f))
+                drawRect(Color.White, androidx.compose.ui.geometry.Offset(w * .62f, h * .2f), androidx.compose.ui.geometry.Size(w * .06f, h * .28f))
+            }
+            else -> {
+                drawRoundRect(Color(0xFFFFF200), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * .2f))
+                drawCircle(Color(0xFF1B1B1B), h * .22f, androidx.compose.ui.geometry.Offset(w * .5f, h * .5f))
+                drawCircle(Color(0xFFFFF200), h * .09f, androidx.compose.ui.geometry.Offset(w * .5f, h * .5f))
+            }
+        }
+    }
+}
+
+/** Site de vídeo dentro do app; pausa sozinho quando o carro anda. YouTube em modo escuro. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeView(locked: Boolean, modifier: Modifier) {
+private fun WebVideo(app: VideoApp, state: CarState, locked: Boolean, onFullscreen: (Boolean) -> Unit, full: Boolean, modifier: Modifier) {
     val context = LocalContext.current
+    // quando o player pede tela cheia, ele entrega um "custom view" com o vídeo
+    var custom by remember { mutableStateOf<android.view.View?>(null) }
+    var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pendingClick by remember { mutableStateOf(false) }
     val web = remember {
+        // modo escuro do YouTube (preferência "f6=400" que o próprio site usa)
+        android.webkit.CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setCookie("https://m.youtube.com", "PREF=f6=400&hl=pt-BR; domain=.youtube.com; path=/")
+        }
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = true
-            webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
-            loadUrl("https://m.youtube.com")
+            settings.mediaPlaybackRequiresUserGesture = false
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
+                androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
+            }
+            setBackgroundColor(android.graphics.Color.BLACK)
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (pendingClick) view?.postDelayed({ clickFirstVideo(this@apply) { pendingClick = false } }, 2_500)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: android.view.View?, callback: CustomViewCallback?) {
+                    custom = view; customCallback = callback; onFullscreen(true)
+                }
+                override fun onHideCustomView() {
+                    custom = null; customCallback = null; onFullscreen(false)
+                }
+            }
+            loadUrl(app.url)
         }
     }
     DisposableEffect(Unit) { onDispose { web.stopLoading(); web.destroy() } }
@@ -107,27 +186,36 @@ private fun YouTubeView(locked: Boolean, modifier: Modifier) {
             web.onResume()
         }
     }
-    AndroidView(factory = { web }, modifier = modifier)
+    // pedido por voz: "abre o YouTube e roda o primeiro vídeo" / "toca vídeo de ..."
+    LaunchedEffect(state.videoStamp) {
+        val q = state.videoQuery ?: return@LaunchedEffect
+        if (app.id != "youtube" || locked) return@LaunchedEffect
+        state.videoQuery = null
+        if (q.isBlank()) clickFirstVideo(web) {}
+        else {
+            pendingClick = true
+            web.loadUrl("https://m.youtube.com/results?search_query=" + java.net.URLEncoder.encode(q, "UTF-8"))
+        }
+    }
+    LaunchedEffect(full) {
+        if (!full && custom != null) { customCallback?.onCustomViewHidden(); custom = null; customCallback = null }
+    }
+    Box(modifier) {
+        AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+        val c = custom
+        if (c != null) androidx.compose.runtime.key(c) {
+            AndroidView(factory = { (c.parent as? android.view.ViewGroup)?.removeView(c); c }, modifier = Modifier.fillMaxSize().background(Color.Black))
+        }
+    }
 }
 
-@Composable
-private fun NetflixCard(state: CarState) {
-    val actions = LocalActions.current
-    Box(
-        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A0A0E), Color(0xFF120406)))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            T("Netflix", 30.sp, Color(0xFFE50914), FontWeight.Bold)
-            T("A Netflix só roda no app dela.", 16.sp, Color.White)
-            T("Ela abre com o carro parado, e o bloqueio automático não funciona lá dentro.", 14.sp, Color.White.copy(alpha = .7f))
-            Spacer(Modifier.height(6.dp))
-            Box(
-                Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFFE50914))
-                    .clickable(enabled = !state.moving) { actions.openNetflix() }
-                    .padding(horizontal = 22.dp, vertical = 12.dp)
-            ) { T("Abrir a Netflix", 15.sp, Color.White, FontWeight.Medium) }
-        }
+/** Abre o primeiro vídeo da página do YouTube (tenta algumas vezes enquanto a lista carrega). */
+private fun clickFirstVideo(web: WebView, tries: Int = 6, done: () -> Unit) {
+    web.evaluateJavascript(
+        "(function(){var a=document.querySelector('a[href*=\"/watch?v=\"]');if(a){location.href=a.href;return 'ok'}return 'no'})()"
+    ) { r ->
+        if (r?.contains("ok") == true || tries <= 1) done()
+        else web.postDelayed({ clickFirstVideo(web, tries - 1, done) }, 1_000)
     }
 }
 

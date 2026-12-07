@@ -108,30 +108,13 @@ private fun TopBar(state: CarState) {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val part = when { hour < 12 -> "Bom dia"; hour < 18 -> "Boa tarde"; else -> "Boa noite" }
     val greeting = if (state.userName.isBlank()) part else "$part, ${state.userName}"
-    Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         T(greeting, 22.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
         Spacer(Modifier.width(8.dp))
-        Row(
-            Modifier
-                .height(38.dp)
-                .clip(RoundedCornerShape(50))
-                .background(p.surface)
-                .border(1.dp, p.line, RoundedCornerShape(50))
-                .clickable { state.screen = Screen.Media }
-                .padding(start = 12.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                if (state.moving) CarIcons.Lock else CarIcons.PlayBox, null,
-                tint = if (state.moving) p.muted else p.sky, modifier = Modifier.size(18.dp),
-            )
-            T(if (state.moving) "Vídeo bloqueado" else "Vídeo liberado", 14.sp, if (state.moving) p.muted else p.text, FontWeight.Medium)
-        }
         Spacer(Modifier.width(8.dp))
         AgendaPill(state)
         Spacer(Modifier.width(8.dp))
-        RoundIcon(if (state.night) CarIcons.Sun else CarIcons.Moon, "Alternar modo dia e noite", { state.night = !state.night })
+        RoundIcon(if (state.night) CarIcons.Sun else CarIcons.Moon, "Alternar modo dia e noite", { state.night = !state.night }, 46.dp, 22.dp)
     }
 }
 
@@ -166,6 +149,7 @@ private fun MapCard(state: CarState, modifier: Modifier) {
                 else {
                     Chip("Casa", { actions.navigate("Casa") })
                     Chip("Trabalho", { actions.navigate("Trabalho") })
+                    state.savedPlaces.take(2).forEach { pl -> Chip(pl.name, { actions.navigate(pl.name) }) }
                 }
             }
         }
@@ -413,8 +397,8 @@ private fun AgendaPill(state: CarState) {
     val next = state.events.firstOrNull()
     Row(
         Modifier
-            .height(38.dp)
-            .widthIn(max = 300.dp)
+            .height(46.dp)
+            .widthIn(max = 340.dp)
             .clip(RoundedCornerShape(50))
             .background(if (state.showAgenda) p.surface2 else p.surface)
             .border(1.dp, p.line, RoundedCornerShape(50))

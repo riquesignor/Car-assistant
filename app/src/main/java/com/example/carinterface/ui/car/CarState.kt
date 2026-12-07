@@ -31,6 +31,9 @@ data class NowPlaying(
     val app: String?,
 )
 
+/** Ligação em andamento ou tocando. */
+data class CallInfo(val ringing: Boolean, val name: String?, val since: Long)
+
 /** Estado da tela. Só guarda dados; quem busca e age é o CarController. */
 class CarState {
     var screen by mutableStateOf(Screen.Home)
@@ -110,12 +113,28 @@ class CarState {
     var wakeStatus by mutableStateOf("")
     var wakeReady by mutableStateOf(false)
 
+    // ligação
+    var call by mutableStateOf<CallInfo?>(null)
+    var phoneAllowed by mutableStateOf(false)
+
+    /** app de vídeo aberto (youtube, twitch, pluto) */
+    var videoApp by mutableStateOf("youtube")
+    /** pedido de vídeo por voz: busca (vazio = primeiro vídeo da página) e um carimbo para repetir o mesmo pedido */
+    var videoQuery by mutableStateOf<String?>(null)
+    var videoStamp by mutableIntStateOf(0)
+
+    /** pontos salvos por voz ("salva esse lugar") */
+    var savedPlaces by mutableStateOf<List<com.example.carinterface.data.SavedPlace>>(emptyList())
+
+    /** vídeo ocupando a tela toda (sem velocímetro e menu) */
+    var videoFullscreen by mutableStateOf(false)
+
     var toast by mutableStateOf<String?>(null)
     var toastStamp by mutableIntStateOf(0)
 
     val moving: Boolean get() = speed > MOVING_KMH
     val musicOnMap: Boolean get() = showMusic || (nowPlaying != null && !hideMapMusic)
-    val anyPanel: Boolean get() = musicOnMap || showWeather
+    val anyPanel: Boolean get() = musicOnMap || showWeather || call != null
     val hasFix: Boolean get() = lat != null && lon != null
 
     fun showToast(msg: String) {
@@ -162,6 +181,10 @@ interface CarActions {
     fun disconnectSpotify()
     fun loadSpotify(tab: String, force: Boolean = false)
     fun playItem(item: SpotifyItem)
+    fun answerCall()
+    fun endCall()
+    /** marca o lugar atual (pergunta o nome por voz) */
+    fun markPlace()
 }
 
 val LocalActions = staticCompositionLocalOf<CarActions> { error("CarActions não fornecido") }

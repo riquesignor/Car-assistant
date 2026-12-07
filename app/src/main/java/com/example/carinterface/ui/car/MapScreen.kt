@@ -1,5 +1,16 @@
 package com.example.carinterface.ui.car
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -83,6 +94,7 @@ private const val STYLE_DAY = "https://tiles.openfreemap.org/styles/liberty"
 @Composable
 fun MapScreen(state: CarState) {
     val p = LocalPalette.current
+    val actions = LocalActions.current
     val route = state.route
 
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).background(p.mapLand)) {
@@ -103,14 +115,29 @@ fun MapScreen(state: CarState) {
                 Maneuver(state, Modifier.align(Alignment.TopStart).padding(12.dp))
                 Eta(state, route, Modifier.align(Alignment.BottomStart).padding(12.dp))
             }
-            else -> EmptyCard(state, Modifier.align(if (state.anyPanel) Alignment.BottomStart else Alignment.Center).padding(12.dp))
+            else -> {
+                var query by remember { mutableStateOf("") }
+                val top = query.isNotEmpty() || state.anyPanel
+                EmptyCard(state, query, { query = it }, Modifier.align(if (top) Alignment.TopStart else Alignment.Center).padding(12.dp))
+            }
         }
+
+        // liga/desliga a voz das instruções (abaixo do logo do mapa)
+        RoundIcon(
+            if (state.navMuted) CarIcons.SpeakerOff else CarIcons.Speaker,
+            if (state.navMuted) "Ligar a voz do mapa" else "Silenciar a voz do mapa",
+            { actions.toggleNavVoice() },
+            44.dp, 21.dp,
+            bg = if (state.navMuted) p.needle else p.glass,
+            fg = if (state.navMuted) p.needleInk else p.text,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 12.dp),
+        )
 
         Column(
             Modifier.align(Alignment.BottomEnd).padding(12.dp).width(262.dp).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         ) {
-            PanelVisibility(state.showMusic) { MusicFloat(state) }
+            PanelVisibility(state.musicOnMap) { MusicFloat(state) }
             PanelVisibility(state.showWeather) { WeatherFloat(state) }
         }
     }
@@ -345,25 +372,82 @@ private fun Eta(state: CarState, route: NavRoute, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmptyCard(state: CarState, modifier: Modifier) {
+private fun EmptyCard(state: CarState, query: String, onQuery: (String) -> Unit, modifier: Modifier) {
     val p = LocalPalette.current
     val actions = LocalActions.current
-    val centered = !state.anyPanel
+    val centered = !state.anyPanel && query.isEmpty()
     Column(
-        modifier.width(if (centered) 340.dp else 300.dp).clip(RoundedCornerShape(24.dp)).background(p.glass)
-            .padding(horizontal = 22.dp, vertical = 20.dp),
+        modifier.width(if (centered) 380.dp else 340.dp).clip(RoundedCornerShape(24.dp)).background(p.glass)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        T(if (state.routing) "Calculando a rota…" else "Para onde vamos?", 21.sp, weight = FontWeight.Medium)
-        Spacer(Modifier.height(6.dp))
-        androidx.compose.material3.Text(
-            "Toque no microfone e diga o destino, ou escolha um lugar salvo.",
-            color = p.muted, fontSize = 14.sp, lineHeight = 19.sp,
-            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        val keyboard = LocalSoftwareKeyboardController.current
+        if (query.isEmpty() || state.routing) {
+            T(if (state.routing) "Calculando a rota…" else "Para onde vamos?", 20.sp, weight = FontWeight.Medium)
+            Spacer(Modifier.height(10.dp))
+        }
+        BasicTextField(
+            value = query,
+            onValueChange = { onQuery(it); actions.searchPlaces(it) },
+            singleLine = true,
+            textStyle = TextStyle(color = p.text, fontSize = 16.sp),
+            cursorBrush = SolidColor(p.sky),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); actions.searchPlaces(query) }),
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { inner ->
+                Row(
+                    Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp)).background(p.surface)
+                        .border(1.dp, p.line, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(CarIcons.Search, null, tint = p.muted, modifier = Modifier.size(18.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (query.isEmpty()) T("Buscar endereço ou lugar", 16.sp, p.muted, maxLines = 1)
+                        inner()
+                    }
+                    if (query.isNotEmpty()) {
+                        Icon(CarIcons.Close, "Limpar busca", tint = p.muted,
+                            modifier = Modifier.size(18.dp).clickable { onQuery(""); actions.searchPlaces("") })
+                    }
+                }
+            },
         )
-        Spacer(Modifier.height(14.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Casa", "Trabalho").forEach { Chip(it, { actions.navigate(it) }) }
+        if (query.isEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Casa", "Trabalho").forEach { Chip(it, { actions.navigate(it) }) }
+            }
+        } else {
+            Spacer(Modifier.height(8.dp))
+            when {
+                state.searching && state.searchResults.isEmpty() -> T("Buscando…", 14.sp, p.muted)
+                query.trim().length < 3 -> T("Digite pelo menos 3 letras", 14.sp, p.muted)
+                state.searchDone && state.searchResults.isEmpty() -> T("Nada encontrado", 14.sp, p.muted)
+                else -> Column(Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState())) {
+                    state.searchResults.forEach { place ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { keyboard?.hide(); onQuery(""); actions.navigateTo(place) }
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(CarIcons.Nav, null, tint = p.sky, modifier = Modifier.size(18.dp))
+                            Column(Modifier.weight(1f)) {
+                                T(place.name, 15.sp, weight = FontWeight.Medium, maxLines = 1)
+                                if (place.detail.isNotBlank()) T(place.detail, 12.5.sp, p.muted, maxLines = 1)
+                            }
+                            val lat = state.lat
+                            val lon = state.lon
+                            if (lat != null && lon != null) {
+                                T(km(com.example.carinterface.data.distanceM(lat, lon, place.lat, place.lon)), 12.5.sp, p.muted)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -382,10 +466,10 @@ private fun MusicFloat(state: CarState) {
                 T(np?.title ?: "Nada tocando", 16.sp, weight = FontWeight.Medium, maxLines = 1)
                 T(np?.artist ?: "Peça uma música", 13.sp, p.muted, maxLines = 1)
             }
-            RoundIcon(CarIcons.Close, "Fechar música", { state.showMusic = false }, 30.dp, 16.dp, p.surface2, p.muted, null)
+            RoundIcon(CarIcons.Close, "Fechar música", { state.showMusic = false; state.hideMapMusic = true }, 30.dp, 16.dp, p.surface2, p.muted, null)
         }
         if (np != null && np.durationMs > 0) {
-            ProgressLine(state.positionMs / np.durationMs.toFloat(), p.surface2, p.needle, Modifier.fillMaxWidth())
+            SeekBar(state.positionMs, np.durationMs, p.surface2, p.needle, Modifier.fillMaxWidth())
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Transport(state, p.text, p.text, p.bg) }
     }

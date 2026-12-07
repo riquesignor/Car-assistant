@@ -51,5 +51,10 @@ object CarIcons {
     val Close by lazy { icon("close", "M18 6L6 18", "M6 6l12 12") }
     val Turn by lazy { icon("turn", "M6 21v-8a4 4 0 0 1 4 -4h9", "M15 5l4 4l-4 4") }
     val Send by lazy { icon("send", "M4 12h14", "M12 6l6 6l-6 6") }
+    val Calendar by lazy { icon("calendar", "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V7a2 2 0 0 1 2 -2z", "M3 10h18", "M8 3v4M16 3v4") }
+    val SpeakerOff by lazy { icon("speakeroff", "M11 5L6 9H2v6h4l5 4z", "M22 9l-6 6", "M16 9l6 6") }
+    val Music by lazy { icon("music", "M9 18V5l12 -2v13", "M9 18a3 3 0 1 1 -6 0a3 3 0 1 1 6 0z", "M21 16a3 3 0 1 1 -6 0a3 3 0 1 1 6 0z") }
+    val Search by lazy { icon("search", "M17 11a6 6 0 1 1 -12 0a6 6 0 1 1 12 0z", "M21 21l-5.6 -5.6") }
+    val Back by lazy { icon("back", "M19 12H5", "M12 19l-7 -7l7 -7") }
     val News by lazy { icon("news", "M4 5h12a2 2 0 0 1 2 2v12H6a2 2 0 0 1 -2 -2z", "M18 9h2v8a2 2 0 0 1 -2 2", "M8 9h6M8 13h6") }
 }

@@ -167,6 +167,7 @@ private val fields = listOf(
     FieldSpec("gemini", "Chave do Gemini", true, "aistudio.google.com, grátis"),
     FieldSpec("casa", "Endereço de casa", false, "Rua, número, cidade"),
     FieldSpec("trabalho", "Endereço do trabalho", false, "Rua, número, cidade"),
+    FieldSpec("spotify_client", "Spotify Client ID", false, "developer.spotify.com (opcional)"),
 )
 
 @Composable
@@ -218,6 +219,46 @@ fun SettingsScreen(state: CarState, prefs: SettingsStore) {
             if (state.mediaAccess) "Liberado: o painel vê e controla o Spotify e outros players" else "Precisa de “acesso às notificações”",
             state.mediaAccess, "Ativar",
         ) { actions.requestMediaAccess() }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface2).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(if (state.wakeEnabled && state.wakeReady) p.up else p.needle))
+            Column(Modifier.weight(1f)) {
+                T("Chamar dizendo “Quinta-feira”", 14.sp, weight = FontWeight.Medium)
+                T(state.wakeStatus.ifBlank { "Escuta só essa palavra, offline, sem mandar áudio para a internet" }, 13.sp, p.muted)
+            }
+            Chip(if (state.wakeEnabled) "Ligada" else "Desligada", { actions.setWake(!state.wakeEnabled) })
+        }
+        StatusRow(
+            "Agenda",
+            if (state.calendarAllowed) "Liberada: os próximos compromissos aparecem no início" else "Precisa da permissão da agenda",
+            state.calendarAllowed, "Permitir",
+        ) { actions.requestPermissions() }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface2).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(if (state.spotifyConnected) p.up else p.needle))
+            Column(Modifier.weight(1f)) {
+                T("Conta do Spotify", 14.sp, weight = FontWeight.Medium)
+                T(
+                    when {
+                        state.spotifyConnected -> "Conectada: recentes, curtidas e playlists na tela de músicas"
+                        prefs.getString("spotify_client").isBlank() -> "Coloque o Client ID acima e salve para conectar"
+                        else -> "Não conectada"
+                    },
+                    13.sp, p.muted,
+                )
+            }
+            if (state.spotifyConnected) Chip("Desconectar", { actions.disconnectSpotify() })
+            else Chip("Conectar", {
+                prefs.putString("spotify_client", values.getValue("spotify_client").value.trim())
+                actions.connectSpotify()
+            })
+        }
         StatusRow(
             "Assistente",
             if (prefs.getString("gemini").isNotBlank()) "Usando o Gemini" else "Sem chave do Gemini: entende só comandos simples",

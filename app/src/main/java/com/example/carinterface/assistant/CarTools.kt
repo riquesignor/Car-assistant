@@ -41,7 +41,7 @@ object CarTools {
     val abrirTela = ToolSpec(
         name = "abrirTela",
         description = "Mostra uma tela do painel. Vídeo só abre com o carro parado.",
-        parameters = mapOf("tela" to ParamSpec(ParamType.STRING, "Uma destas: inicio, mapa, video, ajustes")),
+        parameters = mapOf("tela" to ParamSpec(ParamType.STRING, "Uma destas: inicio, mapa, musica, clima, video, ajustes")),
         required = listOf("tela"),
     )
 

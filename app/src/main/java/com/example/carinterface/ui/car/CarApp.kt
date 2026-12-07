@@ -112,6 +112,8 @@ fun CarApp(state: CarState, prefs: SettingsStore, actions: CarActions, onMic: ()
                             Screen.Map -> MapScreen(state)
                             Screen.Media -> MediaScreen(state)
                             Screen.Settings -> SettingsScreen(state, prefs)
+                            Screen.Music -> MusicScreen(state)
+                            Screen.Weather -> WeatherScreen(state)
                         }
                     }
                     VoiceSheet(state, Modifier.align(Alignment.BottomCenter))
@@ -148,15 +150,16 @@ private fun Rail(state: CarState, onMic: () -> Unit, modifier: Modifier) {
         Spacer(Modifier.weight(1f))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.rail).padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             listOf(
                 Triple(Screen.Home, CarIcons.Home, "Início"),
                 Triple(Screen.Map, CarIcons.Nav, "Mapa"),
+                Triple(Screen.Music, CarIcons.Music, "Músicas"),
                 Triple(Screen.Media, CarIcons.PlayBox, "Vídeo"),
                 Triple(Screen.Settings, CarIcons.Tune, "Ajustes"),
             ).forEach { (screen, icon, label) ->
-                val active = state.screen == screen
+                val active = state.screen == screen || (screen == Screen.Home && state.screen == Screen.Weather)
                 Box(
                     Modifier
                         .weight(1f)
@@ -166,7 +169,7 @@ private fun Rail(state: CarState, onMic: () -> Unit, modifier: Modifier) {
                         .clickable { state.screen = screen },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, label, tint = if (active) p.text else p.muted, modifier = Modifier.size(22.dp))
+                    Icon(icon, label, tint = if (active) p.text else p.muted, modifier = Modifier.size(21.dp))
                 }
             }
         }
@@ -267,6 +270,7 @@ private val suggestions = listOf(
     "Ir para casa" to "navegar para casa",
     "Tocar Djavan" to "tocar Djavan",
     "Clima" to "como está o clima",
+    "Agenda" to "qual meu próximo compromisso",
     "Dólar hoje" to "quanto está o dólar",
     "Notícias" to "quais as notícias",
 )
@@ -299,8 +303,8 @@ private fun VoiceSheet(state: CarState, modifier: Modifier) {
                     when {
                         state.listening -> "Ouvindo"
                         state.thinking -> "Pensando…"
-                        state.heard != null -> if (state.usingAi) "Assistente (Gemini)" else "Assistente"
-                        else -> "Toque no microfone ou digite"
+                        state.heard != null -> if (state.usingAi) "Quinta-feira (Gemini)" else "Quinta-feira"
+                        else -> "Diga “Quinta-feira”, toque no microfone ou digite"
                     },
                     14.sp, p.muted,
                 )

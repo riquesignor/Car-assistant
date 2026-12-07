@@ -4,7 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -106,6 +118,68 @@ fun ProgressLine(fraction: Float, track: Color, fill: Color, modifier: Modifier 
                 .clip(RoundedCornerShape(4.dp))
                 .background(fill)
         )
+    }
+}
+
+/**
+ * Barra da música que dá para arrastar: encosta o dedo e leva para frente ou para trás.
+ * Enquanto arrasta mostra o tempo escolhido; ao soltar, manda o player pular para lá.
+ */
+@Composable
+fun SeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    track: Color,
+    fill: Color,
+    modifier: Modifier = Modifier,
+    showTimes: Boolean = false,
+    timeColor: Color = fill,
+) {
+    val actions = LocalActions.current
+    var dragFrac by remember { mutableStateOf<Float?>(null) }
+    var widthPx by remember { mutableIntStateOf(1) }
+    val enabled = durationMs > 0
+    val frac = dragFrac ?: if (enabled) positionMs / durationMs.toFloat() else 0f
+    Column(modifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+                .pointerInput(enabled, durationMs) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures { o -> actions.seekTo(((o.x / widthPx).coerceIn(0f, 1f) * durationMs).toLong()) }
+                }
+                .pointerInput(enabled, durationMs) {
+                    if (!enabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> dragFrac = (o.x / widthPx).coerceIn(0f, 1f) },
+                        onHorizontalDrag = { ch, dx -> ch.consume(); dragFrac = ((dragFrac ?: 0f) + dx / widthPx).coerceIn(0f, 1f) },
+                        onDragEnd = { dragFrac?.let { actions.seekTo((it * durationMs).toLong()) }; dragFrac = null },
+                        onDragCancel = { dragFrac = null },
+                    )
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val thick = if (dragFrac != null) 8.dp else 5.dp
+            Box(Modifier.fillMaxWidth().height(thick).clip(RoundedCornerShape(4.dp)).background(track)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(frac.coerceIn(0f, 1f)).clip(RoundedCornerShape(4.dp)).background(fill))
+            }
+            if (enabled) {
+                Row(Modifier.fillMaxWidth()) {
+                    if (frac > 0.001f) Spacer(Modifier.weight(frac.coerceIn(0.001f, 1f)))
+                    Box(Modifier.offset(x = (-7).dp).size(if (dragFrac != null) 18.dp else 14.dp).clip(CircleShape).background(fill))
+                    if (frac < 0.999f) Spacer(Modifier.weight((1f - frac).coerceIn(0.001f, 1f)))
+                }
+            }
+        }
+        if (showTimes) {
+            Row(Modifier.fillMaxWidth()) {
+                T(formatMs(if (enabled) (frac * durationMs).toLong() else positionMs), 12.sp, timeColor.copy(alpha = .75f))
+                Spacer(Modifier.weight(1f))
+                T(if (enabled) formatMs(durationMs) else "--:--", 12.sp, timeColor.copy(alpha = .75f))
+            }
+        }
     }
 }
 

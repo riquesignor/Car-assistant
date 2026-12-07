@@ -34,6 +34,15 @@ import com.example.carinterface.assistant.Role
 import com.example.carinterface.assistant.ToolCall
 import com.example.carinterface.assistant.Turn
 import com.example.carinterface.data.NavRoute
+import com.example.carinterface.data.Place
+import com.example.carinterface.data.PlayResult
+import com.example.carinterface.data.SpotifyClient
+import com.example.carinterface.data.SpotifyItem
+import com.example.carinterface.data.fetchForecast
+import com.example.carinterface.data.readAgenda
+import com.example.carinterface.data.searchPlaces as searchPlacesApi
+import org.json.JSONArray
+import org.json.JSONObject
 import com.example.carinterface.data.SettingsStore
 import com.example.carinterface.data.distanceM
 import com.example.carinterface.data.fetchNews
@@ -87,6 +96,10 @@ class CarController(
         jobs += scope.launch { loop(15 * 60_000) { refreshNews() } }
         jobs += scope.launch { loop(1_000) { tickMedia() } }
         jobs += scope.launch { loop(5 * 60_000) { maybeRefreshWeather(force = false) } }
+        jobs += scope.launch { loop(10 * 60_000) { refreshAgenda() } }
+        state.navMuted = store.getBoolean("navMute", false)
+        state.spotifyConnected = spotify.connected
+        loadHistory()
     }
 
     fun stop() {
@@ -99,6 +112,7 @@ class CarController(
     fun onResume() {
         if (!state.gpsAllowed && hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) startLocation()
         if (!state.mediaAccess) startMedia()
+        refreshAgenda()
     }
 
     private suspend fun loop(everyMs: Long, block: suspend () -> Unit) {
@@ -193,6 +207,35 @@ class CarController(
             .onFailure { weatherAt = null }
     }
 
+    override fun openWeather() {
+        state.screen = Screen.Weather
+        loadForecast()
+    }
+
+    private var forecastAt = 0L
+
+    private fun loadForecast(force: Boolean = false) {
+        val lat = state.lat ?: run { state.showToast("Esperando o GPS para a previsão"); return }
+        val lon = state.lon ?: return
+        if (!force && state.forecast != null && System.currentTimeMillis() - forecastAt < 10 * 60_000) return
+        state.forecastLoading = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { fetchForecast(lat, lon, state.weather?.city) } }
+                .onSuccess { state.forecast = it; forecastAt = System.currentTimeMillis() }
+                .onFailure { if (state.forecast == null) state.showToast("Não deu para carregar a previsão") }
+            state.forecastLoading = false
+        }
+    }
+
+    override fun refreshAgenda() {
+        val allowed = ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        state.calendarAllowed = allowed
+        if (!allowed) return
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { readAgenda(ctx) } }.onSuccess { state.events = it }
+        }
+    }
+
     private suspend fun refreshMarket() {
         val ibov = runCatching { withContext(Dispatchers.IO) { fetchQuote("^BVSP") } }.getOrNull()
         val usd = runCatching { withContext(Dispatchers.IO) { fetchQuote("BRL=X") } }.getOrNull()
@@ -274,6 +317,10 @@ class CarController(
             pm.getApplicationLabel(pm.getApplicationInfo(c.packageName, 0)).toString()
         }.getOrNull()
         val old = state.nowPlaying
+        if (old?.title != title && title.isNotBlank()) {
+            addHistory(SpotifyItem("search:$title $artist", title, artist, null))
+            if (old == null) state.hideMapMusic = false
+        }
         state.nowPlaying = NowPlaying(
             title = title.ifBlank { "Sem título" },
             artist = artist,
@@ -319,23 +366,154 @@ class CarController(
 
     override fun requestPermissions() = askPermissions()
 
-    /** Toca algo pelo Spotify (abre o Spotify e ele começa a tocar a busca). */
-    private fun playSearch(query: String): String {
-        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+    private fun spotifySession(): MediaController? = try {
+        msm.getActiveSessions(listenerComponent).firstOrNull { it.packageName == SPOTIFY }
+    } catch (_: SecurityException) { null }
+
+    /**
+     * Toca uma música sem tirar o motorista do painel. Tenta, nesta ordem:
+     * 1) a sessão de mídia do Spotify já aberta (manda tocar em segundo plano);
+     * 2) a API do Spotify (conta conectada + Premium);
+     * 3) abrir o Spotify com a busca e trazer o painel de volta logo depois.
+     */
+    private suspend fun playMusic(query: String, uri: String? = null): String {
+        val sp = spotifySession()
+        if (sp != null) {
+            val actions = sp.playbackState?.actions ?: 0L
+            if (uri != null && actions and PlaybackState.ACTION_PLAY_FROM_URI != 0L) {
+                sp.transportControls.playFromUri(Uri.parse(uri), Bundle()); return "Tocando $query."
+            }
+            if (actions == 0L || actions and PlaybackState.ACTION_PLAY_FROM_SEARCH != 0L) {
+                sp.transportControls.playFromSearch(query, Bundle()); return "Tocando $query."
+            }
+        }
+        if (uri != null && spotify.connected) {
+            when (withContext(Dispatchers.IO) { spotify.play(uri) }) {
+                PlayResult.Ok -> return "Tocando $query."
+                PlayResult.NeedsPremium, PlayResult.NoDevice, PlayResult.Failed -> Unit
+            }
+        }
+        val intent = if (uri != null) Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(SPOTIFY)
+        else Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(SearchManager.QUERY, query)
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            setPackage(SPOTIFY)
         }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
-            ctx.startActivity(Intent(intent).setPackage(SPOTIFY))
+            ctx.startActivity(intent)
+            bringBack()
             "Tocando $query no Spotify."
         } catch (_: ActivityNotFoundException) {
-            try {
-                ctx.startActivity(intent)
-                "Tocando $query."
-            } catch (_: ActivityNotFoundException) {
-                "Não achei um app de música para tocar $query."
+            "O Spotify não está instalado."
+        }
+    }
+
+    /** Volta para o painel depois que o Spotify abriu para começar a tocar. */
+    private fun bringBack() {
+        scope.launch {
+            delay(2_500)
+            runCatching {
+                ctx.startActivity(
+                    Intent(ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             }
+        }
+    }
+
+    override fun seekTo(ms: Long) {
+        media?.transportControls?.seekTo(ms)
+        state.positionMs = ms
+    }
+
+    /* ---------------- biblioteca de músicas ---------------- */
+
+    private val spotify by lazy { SpotifyClient(store) }
+
+    private fun loadHistory() {
+        val raw = store.getString("history")
+        if (raw.isBlank()) return
+        state.history = runCatching {
+            val a = JSONArray(raw)
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                SpotifyItem(o.getString("u"), o.getString("t"), o.optString("s"), null)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun addHistory(item: SpotifyItem) {
+        val list = (listOf(item) + state.history.filter { it.title != item.title }).take(40)
+        state.history = list
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("u", it.uri).put("t", it.title).put("s", it.subtitle)) }
+        store.putString("history", a.toString())
+    }
+
+    override fun connectSpotify() {
+        if (spotify.clientId.isBlank()) {
+            state.showToast("Coloque o Spotify Client ID nos Ajustes")
+            state.screen = Screen.Settings
+            return
+        }
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spotify.authorizeUrl())))
+        } catch (_: ActivityNotFoundException) {
+            state.showToast("Nenhum navegador para fazer o login")
+        }
+    }
+
+    /** Chamado quando o login do Spotify volta para o app (carinterface://callback). */
+    fun onSpotifyCallback(uri: Uri) {
+        val code = uri.getQueryParameter("code")
+        if (code == null) { state.showToast("Login do Spotify cancelado"); return }
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { spotify.finishLogin(code) } }
+                .onSuccess {
+                    state.spotifyConnected = true
+                    state.spotifyItems = emptyMap()
+                    state.screen = Screen.Music
+                    state.showToast("Spotify conectado")
+                    loadSpotify(state.spotifyTab, force = true)
+                }
+                .onFailure { state.showToast("Não deu para conectar o Spotify") }
+        }
+    }
+
+    override fun disconnectSpotify() {
+        spotify.logout()
+        state.spotifyConnected = false
+        state.spotifyItems = emptyMap()
+    }
+
+    override fun loadSpotify(tab: String, force: Boolean) {
+        state.spotifyTab = tab
+        state.spotifyError = null
+        if (!state.spotifyConnected || tab == "Neste celular") return
+        if (!force && state.spotifyItems.containsKey(tab)) return
+        state.spotifyLoading = true
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    when (tab) {
+                        "Mais ouvidas" -> spotify.topTracks()
+                        "Curtidas" -> spotify.liked()
+                        "Playlists" -> spotify.playlists()
+                        else -> spotify.recentlyPlayed()
+                    }
+                }
+            }.onSuccess { state.spotifyItems = state.spotifyItems + (tab to it) }
+                .onFailure { state.spotifyError = "Não deu para carregar do Spotify. Verifique a internet ou conecte de novo." }
+            state.spotifyLoading = false
+        }
+    }
+
+    override fun playItem(item: SpotifyItem) {
+        scope.launch {
+            val q = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(" ")
+            val uri = item.uri.takeIf { it.startsWith("spotify:") }
+            state.showToast(playMusic(if (item.isPlaylist) item.title else q, uri))
         }
     }
 
@@ -420,10 +598,7 @@ class CarController(
             val place = withContext(Dispatchers.IO) { geocode(saved ?: dest, lat, lon) }
                 ?: return "Não encontrei \"$dest\"."
             val named = if (saved != null) place.copy(name = dest.replaceFirstChar { it.uppercase() }) else place
-            val route = withContext(Dispatchers.IO) { fetchRoute(lat, lon, named) }
-            setRoute(route)
-            state.screen = Screen.Map
-            return "Indo para ${route.dest}. ${km(route.distanceM)}, cerca de ${minutes(route.durationS)}."
+            return routeTo(named)
         } catch (e: Exception) {
             return "Não consegui calcular a rota agora. Verifique a internet."
         } finally {
@@ -431,11 +606,59 @@ class CarController(
         }
     }
 
+    private suspend fun routeTo(place: Place): String {
+        val lat = state.lat ?: return "Ainda estou esperando o sinal do GPS."
+        val lon = state.lon ?: return "Ainda estou esperando o sinal do GPS."
+        val route = withContext(Dispatchers.IO) { fetchRoute(lat, lon, place) }
+        setRoute(route)
+        state.screen = Screen.Map
+        state.searchResults = emptyList()
+        state.searchDone = false
+        return "Indo para ${route.dest}. ${km(route.distanceM)}, cerca de ${minutes(route.durationS)}."
+    }
+
+    override fun navigateTo(place: Place) {
+        scope.launch {
+            state.routing = true
+            val msg = runCatching { routeTo(place) }.getOrElse { "Não consegui calcular a rota agora. Verifique a internet." }
+            state.routing = false
+            onSpeak(msg)
+        }
+    }
+
+    private var searchJob: Job? = null
+
+    override fun searchPlaces(query: String) {
+        searchJob?.cancel()
+        val q = query.trim()
+        if (q.length < 3) { state.searchResults = emptyList(); state.searchDone = false; return }
+        searchJob = scope.launch {
+            delay(450) // espera parar de digitar
+            state.searching = true
+            val res = runCatching { withContext(Dispatchers.IO) { searchPlacesApi(q, state.lat, state.lon) } }.getOrDefault(emptyList())
+            state.searchResults = res
+            state.searching = false
+            state.searchDone = true
+        }
+    }
+
+    override fun toggleNavVoice() {
+        state.navMuted = !state.navMuted
+        store.putBoolean("navMute", state.navMuted)
+        state.showToast(if (state.navMuted) "Voz do mapa desligada" else "Voz do mapa ligada")
+    }
+
+    /** avisos já falados, para não repetir: "passo:faixa" */
+    private val announced = mutableSetOf<String>()
+
+    private fun navSay(text: String) { if (!state.navMuted) onSpeak(text) }
+
     private fun setRoute(route: NavRoute) {
         state.route = route
         state.routeStamp++
         stepIndex = 0
         offRouteCount = 0
+        announced.clear()
         state.remainingM = route.distanceM
         state.remainingS = route.durationS
         lastFix?.let { updateNavigation(it) } ?: run {
@@ -468,6 +691,17 @@ class CarController(
         val after = steps.drop(stepIndex + 2).sumOf { it.distanceM }
         state.remainingM = toNext + after
         state.remainingS = route.durationS * (state.remainingM / route.distanceM.coerceAtLeast(1.0))
+
+        // aviso antecipado (mais cedo em velocidade alta) e aviso na hora da manobra
+        val idx = stepIndex + 1
+        val early = if (state.speed > 70) 800.0 else 300.0
+        if (next.type != "arrive") {
+            if (toNext in 120.0..early && announced.add("$idx:early")) {
+                navSay("Em ${km(Math.round(toNext / 50.0) * 50.0)}, ${instruction(next).replaceFirstChar { it.lowercase() }}.")
+            } else if (toNext < 60 && announced.add("$idx:now")) {
+                navSay(instruction(next) + ".")
+            }
+        }
 
         if (distanceM(loc.latitude, loc.longitude, route.destLat, route.destLon) < 30) {
             endRoute()
@@ -519,9 +753,19 @@ class CarController(
     /** Fala a resposta (definido pela MainActivity, que tem o TextToSpeech). */
     var onSpeak: (String) -> Unit = {}
 
+    /** Liga/desliga a palavra de chamada (a MainActivity cuida do microfone). */
+    var onWakeToggle: (Boolean) -> Unit = {}
+
+    override fun setWake(enabled: Boolean) {
+        state.wakeEnabled = enabled
+        store.putBoolean("wake", enabled)
+        onWakeToggle(enabled)
+    }
+
     override fun command(text: String) {
-        val raw = text.trim()
-        if (raw.isEmpty()) return
+        // "Quinta-feira, toca Djavan": tira o nome do começo
+        val raw = text.trim().replace(Regex("^(?i)(ok |ei |oi )?quinta[- ]?feira[,.!]?\\s*"), "").trim()
+        if (raw.isEmpty()) { state.reply = "Pois não?"; state.replyStamp++; onSpeak("Pois não?"); return }
         state.voiceOpen = true
         state.heard = raw
         state.reply = null
@@ -556,6 +800,13 @@ class CarController(
         state.ibov?.let { append("Ibovespa: %.0f pontos (%+.2f%%). ".format(ptBR, it.price, it.changePct)) }
         state.usd?.let { append("Dólar: R$ %.2f (%+.2f%%). ".format(ptBR, it.price, it.changePct)) }
         if (state.news.isNotEmpty()) append("Manchetes do g1: ${state.news.take(5).joinToString(" | ")}. ")
+        if (state.events.isNotEmpty()) {
+            val f = SimpleDateFormat("EEE d/MM HH:mm", ptBR)
+            val fd = SimpleDateFormat("EEE d/MM", ptBR)
+            append("Agenda: " + state.events.take(6).joinToString(" | ") {
+                "${it.title} (${if (it.allDay) fd.format(Date(it.beginMs)) + ", dia todo" else f.format(Date(it.beginMs))}${it.location?.let { l -> ", em $l" } ?: ""})"
+            } + ". ")
+        }
         if (state.userName.isNotBlank()) append("O motorista se chama ${state.userName}. ")
         append("Tela aberta: ${state.screen.name}.")
     }
@@ -580,7 +831,7 @@ class CarController(
         return when (call.name) {
             "navegarPara" -> startRoute(arg("destino")).let { if (it.startsWith("Indo")) it else "!$it" }
             "encerrarRota" -> { endRoute(); "Rota encerrada." }
-            "tocarMusica" -> playSearch(arg("consulta"))
+            "tocarMusica" -> playMusic(arg("consulta"))
             "controlarMusica" -> mediaAction(arg("acao"))
             "ligarPara" -> call(arg("contato")).let { if (it.startsWith("Ligando") || it.startsWith("Abri")) it else "!$it" }
             "abrirTela" -> openScreen(arg("tela"))
@@ -596,6 +847,8 @@ class CarController(
             if (state.moving) "O vídeo fica bloqueado enquanto o carro anda." else "Abrindo o vídeo."
         }
         "ajustes", "configuracoes" -> { state.screen = Screen.Settings; "Abrindo os ajustes." }
+        "musica", "musicas", "spotify" -> { state.screen = Screen.Music; "Abrindo as músicas." }
+        "clima", "previsao", "tempo" -> { openWeather(); "Abrindo a previsão do tempo." }
         else -> { state.screen = Screen.Home; "Voltando ao início." }
     }
 
@@ -621,7 +874,7 @@ class CarController(
         if (has("""\b(proxima|pular|passa)\b""")) return mediaAction("proxima")
         if (has("""\banterior\b""")) return mediaAction("anterior")
         find("""\b(?:tocar|toca|toque|coloca|bota)\s+(.+)$""")?.let {
-            if (!Regex("""^(uma |a |alguma )?(musica|som)$""").matches(it.groupValues[1])) return playSearch(original(it.groupValues[1]))
+            if (!Regex("""^(uma |a |alguma )?(musica|som)$""").matches(it.groupValues[1])) return playMusic(original(it.groupValues[1]))
             return mediaAction("tocar")
         }
         if (has("""\b(clima|tempo|temperatura|previsao|chover|chuva)\b""")) {
@@ -647,6 +900,12 @@ class CarController(
             val day = it.groupValues[1] == "dia" || it.groupValues[1] == "claro"
             state.night = !day
             return if (day) "Modo dia ligado." else "Modo noite ligado."
+        }
+        if (has("""\b(agenda|compromisso|compromissos|evento|eventos)\b""")) {
+            if (!state.calendarAllowed) return "Preciso da permissão da agenda. Toque em permitir nos ajustes."
+            val e = state.events.firstOrNull() ?: return "Você não tem nada na agenda nos próximos dias."
+            val f = SimpleDateFormat(if (e.allDay) "EEEE, d 'de' MMMM" else "EEEE, d 'de' MMMM 'às' HH:mm", ptBR)
+            return "Próximo compromisso: ${e.title}, ${f.format(Date(e.beginMs))}${e.location?.let { ", em $it" } ?: ""}."
         }
         return null
     }

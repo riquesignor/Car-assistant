@@ -1,5 +1,16 @@
 package com.example.carinterface.ui.car
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.example.carinterface.data.AgendaEvent
+import java.text.SimpleDateFormat
+import java.util.Date
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -65,6 +76,14 @@ private val ptBR: Locale = Locale.forLanguageTag("pt-BR")
 
 @Composable
 fun HomeScreen(state: CarState) {
+    Box(Modifier.fillMaxSize()) {
+        HomeContent(state)
+        AgendaSheet(state, Modifier.align(Alignment.TopEnd).padding(top = 46.dp))
+    }
+}
+
+@Composable
+private fun HomeContent(state: CarState) {
     Column(Modifier.fillMaxSize()) {
         TopBar(state)
         Spacer(Modifier.height(6.dp))
@@ -91,6 +110,7 @@ private fun TopBar(state: CarState) {
     val greeting = if (state.userName.isBlank()) part else "$part, ${state.userName}"
     Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         T(greeting, 22.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
+        Spacer(Modifier.width(8.dp))
         Row(
             Modifier
                 .height(38.dp)
@@ -108,6 +128,8 @@ private fun TopBar(state: CarState) {
             )
             T(if (state.moving) "Vídeo bloqueado" else "Vídeo liberado", 14.sp, if (state.moving) p.muted else p.text, FontWeight.Medium)
         }
+        Spacer(Modifier.width(8.dp))
+        AgendaPill(state)
         Spacer(Modifier.width(8.dp))
         RoundIcon(if (state.night) CarIcons.Sun else CarIcons.Moon, "Alternar modo dia e noite", { state.night = !state.night })
     }
@@ -188,8 +210,7 @@ private fun MusicCard(state: CarState, modifier: Modifier) {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                val frac = if (np != null && np.durationMs > 0) state.positionMs / np.durationMs.toFloat() else 0f
-                ProgressLine(frac, Color.White.copy(alpha = .22f), Color.White, Modifier.weight(1f))
+                SeekBar(state.positionMs, np?.durationMs ?: 0, Color.White.copy(alpha = .22f), Color.White, Modifier.weight(1f), showTimes = np != null)
                 if (!state.mediaAccess) {
                     Chip("Ativar", { actions.requestMediaAccess() })
                 } else {
@@ -221,7 +242,8 @@ fun AlbumArt(modifier: Modifier, radius: Int, art: ImageBitmap? = null) {
 private fun WeatherCard(state: CarState, modifier: Modifier) {
     val p = LocalPalette.current
     val w = state.weather
-    Box(modifier.clip(cardShape).background(p.surface)) {
+    val actions = LocalActions.current
+    Box(modifier.clip(cardShape).background(p.surface).clickable { actions.openWeather() }) {
         WeatherGlyph(w, Modifier.size(86.dp).align(Alignment.TopEnd).offset(x = 10.dp, y = (-10).dp))
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             if (w == null) {
@@ -362,5 +384,101 @@ private fun NewsStrip(state: CarState, modifier: Modifier) {
             T(items.getOrNull(i) ?: "Carregando as notícias…", 14.sp, maxLines = 1)
         }
         T("g1", 12.sp, p.muted)
+    }
+}
+
+/* ---------------- Agenda ---------------- */
+
+private fun whenText(e: AgendaEvent): String {
+    val now = Calendar.getInstance()
+    val c = Calendar.getInstance().apply { timeInMillis = e.beginMs }
+    val days = ((c.apply { set(Calendar.HOUR_OF_DAY, 12) }.timeInMillis -
+        Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 12) }.timeInMillis) / 86_400_000L).toInt()
+    val time = SimpleDateFormat("HH:mm", ptBR).format(Date(e.beginMs))
+    val day = when (days) {
+        0 -> "Hoje"
+        1 -> "Amanhã"
+        in 2..6 -> SimpleDateFormat("EEEE", ptBR).format(Date(e.beginMs)).replaceFirstChar { it.uppercase() }
+        else -> SimpleDateFormat("d 'de' MMM", ptBR).format(Date(e.beginMs))
+    }
+    if (e.beginMs <= now.timeInMillis && !e.allDay) return "Agora"
+    return if (e.allDay) day else "$day, $time"
+}
+
+/** Pílula no topo com o próximo compromisso. Toque abre a lista. */
+@Composable
+private fun AgendaPill(state: CarState) {
+    val p = LocalPalette.current
+    val actions = LocalActions.current
+    val next = state.events.firstOrNull()
+    Row(
+        Modifier
+            .height(38.dp)
+            .widthIn(max = 300.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (state.showAgenda) p.surface2 else p.surface)
+            .border(1.dp, p.line, RoundedCornerShape(50))
+            .clickable {
+                if (!state.calendarAllowed) actions.requestPermissions()
+                else { actions.refreshAgenda(); state.showAgenda = !state.showAgenda }
+            }
+            .padding(start = 12.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(CarIcons.Calendar, null, tint = p.sun, modifier = Modifier.size(18.dp))
+        when {
+            !state.calendarAllowed -> T("Ver agenda", 14.sp, weight = FontWeight.Medium, maxLines = 1)
+            next == null -> T("Agenda livre", 14.sp, p.muted, FontWeight.Medium, maxLines = 1)
+            else -> {
+                T(whenText(next), 14.sp, p.sun, FontWeight.Medium, maxLines = 1)
+                T(next.title, 14.sp, weight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgendaSheet(state: CarState, modifier: Modifier) {
+    val p = LocalPalette.current
+    val actions = LocalActions.current
+    androidx.compose.animation.AnimatedVisibility(
+        visible = state.showAgenda,
+        enter = fadeIn() + slideInVertically { -it / 4 },
+        exit = fadeOut() + slideOutVertically { -it / 4 },
+        modifier = modifier,
+    ) {
+        Column(
+            Modifier
+                .width(380.dp)
+                .heightIn(max = 300.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(p.glass)
+                .border(1.dp, p.line, RoundedCornerShape(22.dp))
+                .padding(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T("Próximos compromissos", 16.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                RoundIcon(CarIcons.Close, "Fechar agenda", { state.showAgenda = false }, 30.dp, 16.dp, p.surface2, p.muted, null)
+            }
+            Spacer(Modifier.height(6.dp))
+            if (state.events.isEmpty()) T("Nada nos próximos 14 dias.", 14.sp, p.muted)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                state.events.forEach { e ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surface).padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            T(e.title, 15.sp, weight = FontWeight.Medium, maxLines = 1)
+                            T(whenText(e) + (e.location?.let { " · $it" } ?: ""), 12.5.sp, p.muted, maxLines = 1)
+                        }
+                        val loc = e.location
+                        if (loc != null) Chip("Ir", { state.showAgenda = false; actions.navigate(loc) })
+                    }
+                }
+            }
+        }
     }
 }

@@ -115,6 +115,113 @@ fun weatherKind(code: Int): WeatherKind = when (code) {
     else -> WeatherKind.Cloudy
 }
 
+/** Previsão completa para a tela de clima. */
+data class Forecast(
+    val now: Weather,
+    val feelsC: Int,
+    val humidity: Int,
+    val windKmh: Int,
+    val windDir: Int,
+    val gustKmh: Int,
+    val pressure: Int,
+    val uv: Double,
+    val visibilityKm: Double,
+    val clouds: Int,
+    val sunrise: String,
+    val sunset: String,
+    val hours: List<HourForecast>,
+    val days: List<DayForecast>,
+    val air: AirQuality?,
+)
+
+data class HourForecast(val hour: String, val tempC: Int, val rainPct: Int, val code: Int, val isDay: Boolean)
+data class DayForecast(val date: String, val code: Int, val maxC: Int, val minC: Int, val rainPct: Int, val rainMm: Double, val uvMax: Double, val windMax: Int)
+data class AirQuality(val usAqi: Int, val pm25: Double, val pm10: Double, val ozone: Double, val no2: Double) {
+    val label: String get() = when {
+        usAqi <= 50 -> "Boa"
+        usAqi <= 100 -> "Moderada"
+        usAqi <= 150 -> "Ruim para sensíveis"
+        usAqi <= 200 -> "Ruim"
+        usAqi <= 300 -> "Muito ruim"
+        else -> "Perigosa"
+    }
+}
+
+fun uvLabel(uv: Double): String = when {
+    uv < 3 -> "Baixo"
+    uv < 6 -> "Moderado"
+    uv < 8 -> "Alto"
+    uv < 11 -> "Muito alto"
+    else -> "Extremo"
+}
+
+fun windDirection(deg: Int): String =
+    listOf("N", "NE", "L", "SE", "S", "SO", "O", "NO")[(((deg % 360) + 22.5) / 45).toInt() % 8]
+
+fun fetchForecast(lat: Double, lon: Double, city: String?): Forecast {
+    val j = JSONObject(
+        httpGet(
+            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m," +
+                "wind_direction_10m,wind_gusts_10m,pressure_msl,uv_index,visibility,cloud_cover" +
+                "&hourly=temperature_2m,precipitation_probability,weather_code,is_day&forecast_hours=24" +
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max," +
+                "precipitation_sum,uv_index_max,sunrise,sunset,wind_speed_10m_max&forecast_days=7&timezone=auto"
+        )
+    )
+    val c = j.getJSONObject("current")
+    val h = j.getJSONObject("hourly")
+    val d = j.getJSONObject("daily")
+    fun r(x: Double) = Math.round(x).toInt()
+    val hours = (0 until h.getJSONArray("time").length()).map { i ->
+        HourForecast(
+            hour = h.getJSONArray("time").getString(i).takeLast(5),
+            tempC = r(h.getJSONArray("temperature_2m").getDouble(i)),
+            rainPct = h.getJSONArray("precipitation_probability").optInt(i, 0),
+            code = h.getJSONArray("weather_code").getInt(i),
+            isDay = h.getJSONArray("is_day").optInt(i, 1) == 1,
+        )
+    }
+    val days = (0 until d.getJSONArray("time").length()).map { i ->
+        DayForecast(
+            date = d.getJSONArray("time").getString(i),
+            code = d.getJSONArray("weather_code").getInt(i),
+            maxC = r(d.getJSONArray("temperature_2m_max").getDouble(i)),
+            minC = r(d.getJSONArray("temperature_2m_min").getDouble(i)),
+            rainPct = d.getJSONArray("precipitation_probability_max").optInt(i, 0),
+            rainMm = d.getJSONArray("precipitation_sum").optDouble(i, 0.0),
+            uvMax = d.getJSONArray("uv_index_max").optDouble(i, 0.0),
+            windMax = r(d.getJSONArray("wind_speed_10m_max").optDouble(i, 0.0)),
+        )
+    }
+    val air = runCatching {
+        val a = JSONObject(
+            httpGet(
+                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
+                    "&current=us_aqi,pm10,pm2_5,ozone,nitrogen_dioxide&timezone=auto"
+            )
+        ).getJSONObject("current")
+        AirQuality(a.optInt("us_aqi"), a.optDouble("pm2_5"), a.optDouble("pm10"), a.optDouble("ozone"), a.optDouble("nitrogen_dioxide"))
+    }.getOrNull()
+    return Forecast(
+        now = Weather(r(c.getDouble("temperature_2m")), c.getInt("weather_code"), c.optInt("is_day", 1) == 1, days[0].maxC, days[0].minC, city),
+        feelsC = r(c.getDouble("apparent_temperature")),
+        humidity = c.optInt("relative_humidity_2m"),
+        windKmh = r(c.optDouble("wind_speed_10m")),
+        windDir = c.optInt("wind_direction_10m"),
+        gustKmh = r(c.optDouble("wind_gusts_10m")),
+        pressure = r(c.optDouble("pressure_msl")),
+        uv = c.optDouble("uv_index", 0.0),
+        visibilityKm = c.optDouble("visibility", 0.0) / 1000,
+        clouds = c.optInt("cloud_cover"),
+        sunrise = d.getJSONArray("sunrise").getString(0).takeLast(5),
+        sunset = d.getJSONArray("sunset").getString(0).takeLast(5),
+        hours = hours,
+        days = days,
+        air = air,
+    )
+}
+
 /* ---------------- Cotações ---------------- */
 
 data class Quote(val price: Double, val previousClose: Double, val series: List<Double>) {
@@ -162,22 +269,48 @@ fun fetchNews(): List<String> {
 
 /* ---------------- Endereços e rotas ---------------- */
 
-data class Place(val name: String, val lat: Double, val lon: Double)
+data class Place(val name: String, val lat: Double, val lon: Double, val detail: String = "")
 
 /** Procura um lugar pelo nome, priorizando resultados perto da posição atual. */
-fun geocode(query: String, nearLat: Double?, nearLon: Double?): Place? {
-    var url = "https://photon.komoot.io/api/?q=${enc(query)}&limit=1"
-    if (nearLat != null && nearLon != null) url += "&lat=$nearLat&lon=$nearLon"
-    val f = JSONObject(httpGet(url)).getJSONArray("features")
-    if (f.length() == 0) return null
-    val feat = f.getJSONObject(0)
-    val c = feat.getJSONObject("geometry").getJSONArray("coordinates")
+fun geocode(query: String, nearLat: Double?, nearLon: Double?): Place? =
+    searchPlaces(query, nearLat, nearLon, limit = 1).firstOrNull()
+
+/**
+ * Busca lugares em anéis: primeiro ~15 km em volta, depois a região, depois o país todo.
+ * Assim "cinema" acha o cinema da sua cidade, e não o mais famoso de São Paulo.
+ */
+fun searchPlaces(query: String, nearLat: Double?, nearLon: Double?, limit: Int = 6): List<Place> {
+    val found = LinkedHashMap<String, Place>()
+    val rings = if (nearLat != null && nearLon != null) listOf(0.15, 0.6, null) else listOf(null)
+    for (r in rings) {
+        var url = "https://photon.komoot.io/api/?q=${enc(query)}&limit=$limit"
+        if (nearLat != null && nearLon != null) {
+            url += "&lat=$nearLat&lon=$nearLon"
+            if (r != null) url += "&bbox=${nearLon - r},${nearLat - r},${nearLon + r},${nearLat + r}"
+        }
+        val f = runCatching { JSONObject(httpGet(url)).getJSONArray("features") }.getOrNull() ?: continue
+        for (i in 0 until f.length()) {
+            val place = parsePlace(f.getJSONObject(i), query) ?: continue
+            found.putIfAbsent("${place.name}|${"%.3f".format(java.util.Locale.ROOT, place.lat)}", place)
+        }
+        if (found.size >= limit) break
+    }
+    return found.values.take(limit)
+}
+
+private fun parsePlace(feat: JSONObject, query: String): Place? {
+    val c = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return null
     val p = feat.getJSONObject("properties")
-    val street = p.optString("street").takeIf { it.isNotBlank() }
-    val number = p.optString("housenumber").takeIf { it.isNotBlank() }
-    val name = p.optString("name").takeIf { it.isNotBlank() && it != "*" }
-        ?: listOfNotNull(street, number).joinToString(", ").ifBlank { query }
-    return Place(name, c.getDouble(1), c.getDouble(0))
+    fun prop(k: String) = p.optString(k).takeIf { it.isNotBlank() && it != "*" }
+    val street = prop("street")
+    val number = prop("housenumber")
+    val name = prop("name") ?: listOfNotNull(street, number).joinToString(", ").ifBlank { query }
+    val detail = listOfNotNull(
+        listOfNotNull(street, number).joinToString(", ").takeIf { it.isNotBlank() && it != name },
+        prop("district"),
+        prop("city") ?: prop("town") ?: prop("county"),
+    ).joinToString(" · ")
+    return Place(name, c.getDouble(1), c.getDouble(0), detail)
 }
 
 data class NavStep(

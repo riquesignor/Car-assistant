@@ -25,7 +25,7 @@ class SettingsStore(context: Context) :
 
     companion object {
         /** Campos que são chaves de API (guardados cifrados). */
-        val SECRET_KEYS = setOf("gemini", "casa", "trabalho")
+        val SECRET_KEYS = setOf("gemini", "casa", "trabalho", "sp_refresh", "sp_access", "sp_verifier")
 
         private const val ALIAS = "painel_settings_key"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

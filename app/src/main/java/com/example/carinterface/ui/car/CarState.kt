@@ -8,7 +8,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
+import com.example.carinterface.data.AgendaEvent
+import com.example.carinterface.data.Forecast
 import com.example.carinterface.data.NavRoute
+import com.example.carinterface.data.Place
+import com.example.carinterface.data.SpotifyItem
 import com.example.carinterface.data.Quote
 import com.example.carinterface.data.Weather
 import java.text.Normalizer
@@ -16,7 +20,7 @@ import java.text.Normalizer
 const val MAX_SPEED = 140f
 const val MOVING_KMH = 5f   // acima disso o vídeo trava
 
-enum class Screen { Home, Map, Media, Settings }
+enum class Screen { Home, Map, Music, Media, Settings, Weather }
 
 /** Música que está tocando no celular (Spotify ou outro player), lida da sessão de mídia. */
 data class NowPlaying(
@@ -52,6 +56,32 @@ class CarState {
 
     var showMusic by mutableStateOf(false)
     var showWeather by mutableStateOf(false)
+    /** o player aparece sozinho no mapa quando há música; o X esconde até a próxima vez */
+    var hideMapMusic by mutableStateOf(false)
+    var navMuted by mutableStateOf(false)
+
+    // busca de destino
+    var searchResults by mutableStateOf<List<Place>>(emptyList())
+    var searching by mutableStateOf(false)
+    var searchDone by mutableStateOf(false)
+
+    // clima completo
+    var forecast by mutableStateOf<Forecast?>(null)
+    var forecastLoading by mutableStateOf(false)
+
+    // agenda
+    var events by mutableStateOf<List<AgendaEvent>>(emptyList())
+    var calendarAllowed by mutableStateOf(false)
+    var showAgenda by mutableStateOf(false)
+
+    // biblioteca de músicas
+    var spotifyConnected by mutableStateOf(false)
+    var spotifyTab by mutableStateOf("Recentes")
+    var spotifyItems by mutableStateOf<Map<String, List<SpotifyItem>>>(emptyMap())
+    var spotifyLoading by mutableStateOf(false)
+    var spotifyError by mutableStateOf<String?>(null)
+    /** músicas que tocaram neste celular, para quem não conectou a conta do Spotify */
+    var history by mutableStateOf<List<SpotifyItem>>(emptyList())
 
     // mídia
     var mediaAccess by mutableStateOf(false)
@@ -75,11 +105,17 @@ class CarState {
     var replyStamp by mutableIntStateOf(0)
     var usingAi by mutableStateOf(false)
 
+    // palavra de chamada "Quinta-feira"
+    var wakeEnabled by mutableStateOf(true)
+    var wakeStatus by mutableStateOf("")
+    var wakeReady by mutableStateOf(false)
+
     var toast by mutableStateOf<String?>(null)
     var toastStamp by mutableIntStateOf(0)
 
     val moving: Boolean get() = speed > MOVING_KMH
-    val anyPanel: Boolean get() = showMusic || showWeather
+    val musicOnMap: Boolean get() = showMusic || (nowPlaying != null && !hideMapMusic)
+    val anyPanel: Boolean get() = musicOnMap || showWeather
     val hasFix: Boolean get() = lat != null && lon != null
 
     fun showToast(msg: String) {
@@ -115,6 +151,17 @@ interface CarActions {
     fun requestMediaAccess()
     fun requestPermissions()
     fun openNetflix()
+    fun setWake(enabled: Boolean)
+    fun seekTo(ms: Long)
+    fun searchPlaces(query: String)
+    fun navigateTo(place: Place)
+    fun toggleNavVoice()
+    fun openWeather()
+    fun refreshAgenda()
+    fun connectSpotify()
+    fun disconnectSpotify()
+    fun loadSpotify(tab: String, force: Boolean = false)
+    fun playItem(item: SpotifyItem)
 }
 
 val LocalActions = staticCompositionLocalOf<CarActions> { error("CarActions não fornecido") }

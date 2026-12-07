@@ -523,26 +523,27 @@ class CarController(
      */
     private suspend fun playMusic(query: String, uri: String? = null): String {
         musicStartedAt = System.currentTimeMillis()
+        titleBeforeRequest = currentTitle()
         state.showToast("Pedindo para tocar $query…")
         val ok = "~Tocando $query."
+        // com a conta conectada, acha a faixa exata; tocar por uri é bem mais certeiro que por busca
+        val target = uri ?: if (spotify.connected) withContext(Dispatchers.IO) { spotify.searchTrack(query) } else null
 
-        // 1) Spotify já aberto: manda tocar sem sair do painel e confere se começou mesmo
+        // 1) Spotify já aberto: manda tocar sem sair do painel e confere se trocou de música mesmo
         spotifySession()?.let { sp ->
             val actions = sp.playbackState?.actions ?: 0L
-            if (uri != null && actions and PlaybackState.ACTION_PLAY_FROM_URI != 0L) sp.transportControls.playFromUri(Uri.parse(uri), Bundle())
+            if (target != null && actions and PlaybackState.ACTION_PLAY_FROM_URI != 0L) sp.transportControls.playFromUri(Uri.parse(target), Bundle())
             else sp.transportControls.playFromSearch(query, Bundle())
-            if (waitPlaying(6_000)) return ok
-            sp.transportControls.play() // às vezes ele carrega a faixa e fica pausado
-            if (waitPlaying(3_000)) return ok
+            if (waitNewTrack(6_000)) return ok
         }
 
         // 2) Conta conectada: manda pela internet (precisa de Premium)
-        if (uri != null && spotify.connected) {
-            if (withContext(Dispatchers.IO) { spotify.play(uri) } == PlayResult.Ok && waitPlaying(5_000)) return ok
+        if (target != null && spotify.connected) {
+            if (withContext(Dispatchers.IO) { spotify.play(target) } == PlayResult.Ok && waitNewTrack(5_000)) return ok
         }
 
         // 3) Abre o Spotify já com a música e traz o painel de volta
-        val intent = if (uri != null) Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(SPOTIFY)
+        val intent = if (target != null) Intent(Intent.ACTION_VIEW, Uri.parse(target)).setPackage(SPOTIFY)
         else Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(SearchManager.QUERY, query)
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
@@ -555,19 +556,29 @@ class CarController(
         } catch (_: ActivityNotFoundException) {
             // sem Spotify: tenta o player que estiver aberto (YouTube Music, Deezer…)
             media?.transportControls?.playFromSearch(query, Bundle()) ?: return "O Spotify não está instalado."
-            return if (waitPlaying(6_000)) ok else "O player não começou a tocar $query."
+            return if (waitNewTrack(6_000)) ok else "O player não começou a tocar $query."
         }
-        val started = waitPlaying(8_000) || spotifySession()?.let { it.transportControls.play(); waitPlaying(3_000) } == true
-        return if (started) ok
-        else "Pedi ao Spotify para tocar $query, mas ele não começou. Abra o Spotify e veja se ele toca por lá."
+        return if (waitNewTrack(9_000)) ok
+        else "Pedi ao Spotify para tocar $query, mas ele não trocou de música. Abra o Spotify e veja se ele toca por lá."
     }
 
-    /** Espera o Spotify (ou o player atual) entrar em "tocando". */
-    private suspend fun waitPlaying(timeoutMs: Long): Boolean {
+    private fun currentTitle(): String? = (spotifySession() ?: media)?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+
+    /**
+     * Espera a música pedida começar: precisa trocar de faixa, não basta voltar a tocar a antiga.
+     * Se a nova faixa carregou mas ficou pausada, dá o play nela.
+     */
+    private suspend fun waitNewTrack(timeoutMs: Long): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
+        var nudged = false
         while (System.currentTimeMillis() < end) {
             val sp = spotifySession() ?: media
-            if (sp?.playbackState?.state == PlaybackState.STATE_PLAYING) return true
+            val title = sp?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            val changed = title != null && title != titleBeforeRequest
+            if (changed) {
+                if (sp?.playbackState?.state == PlaybackState.STATE_PLAYING) return true
+                if (!nudged) { sp?.transportControls?.play(); nudged = true }
+            }
             delay(300)
         }
         return false
@@ -590,6 +601,8 @@ class CarController(
     fun resumeMusic() {
         scope.launch {
             delay(600)
+            // pediu outra música: não volta a tocar a antiga por cima
+            if (System.currentTimeMillis() - musicStartedAt < 20_000) return@launch
             val sp = media ?: spotifySession() ?: return@launch
             if (sp.playbackState?.state != PlaybackState.STATE_PLAYING) sp.transportControls.play()
         }
@@ -597,6 +610,8 @@ class CarController(
 
     /** quando pedimos para tocar algo; a fala de confirmação não pode pausar a música que está começando */
     private var musicStartedAt = 0L
+    /** a música que tocava antes do pedido, para não confundir com a nova */
+    private var titleBeforeRequest: String? = null
 
     /**
      * Chamado quando a fala termina. Se uma música foi pedida há pouco e o player ficou parado
@@ -607,7 +622,9 @@ class CarController(
         scope.launch {
             delay(700)
             val sp = spotifySession() ?: media ?: return@launch
-            if (sp.playbackState?.state != PlaybackState.STATE_PLAYING) sp.transportControls.play()
+            // só retoma se já for a música nova; a antiga fica parada
+            val title = sp.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            if (title != null && title != titleBeforeRequest && sp.playbackState?.state != PlaybackState.STATE_PLAYING) sp.transportControls.play()
         }
     }
 
@@ -1131,7 +1148,7 @@ class CarController(
         if (has("""\b(continu(ar|a|e)|retom(ar|a|e))\b""")) return mediaAction("tocar")
         if (has("""\b(proxima|pular|passa)\b""")) return mediaAction("proxima")
         if (has("""\banterior\b""")) return mediaAction("anterior")
-        find("""\b(?:tocar|toca|toque|coloca|bota)\s+(.+)$""")?.let {
+        find("""\b(?:tocar|toca|toque|coloca|coloque|bota|bote|roda|rode|rodar|poe|ponha)\s+(?:a musica\s+|a cancao\s+|o som\s+)?(.+)$""")?.let {
             if (!Regex("""^(uma |a |alguma )?(musica|som)$""").matches(it.groupValues[1])) return playMusic(original(it.groupValues[1]))
             return mediaAction("tocar")
         }

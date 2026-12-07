@@ -127,6 +127,13 @@ class SpotifyClient(private val store: SettingsStore) {
         return SpotifyItem(uri, t.optString("name"), artist, img)
     }
 
+    /** Acha a faixa mais provável para o que foi falado ("Djavan oceano") e devolve o uri dela. */
+    fun searchTrack(query: String): String? = runCatching {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        val items = get("/v1/search?q=$q&type=track&limit=1&market=from_token").getJSONObject("tracks").getJSONArray("items")
+        if (items.length() == 0) null else items.getJSONObject(0).optString("uri").takeIf { it.startsWith("spotify:track:") }
+    }.getOrNull()
+
     /**
      * Toca pela API, sem abrir o Spotify. Só funciona com Spotify Premium
      * e com o app do Spotify aberto em algum momento neste celular.

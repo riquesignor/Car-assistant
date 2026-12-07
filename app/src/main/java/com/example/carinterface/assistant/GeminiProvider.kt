@@ -12,7 +12,7 @@ import java.net.URL
  */
 class GeminiProvider(
     private val apiKey: String,
-    private val model: String = "gemini-2.5-flash"
+    private val model: String = "gemini-3.5-flash-lite"
 ) : LlmProvider {
 
     override suspend fun respond(

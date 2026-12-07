@@ -1,7 +1,7 @@
 package com.example.carinterface
 
 import android.content.ActivityNotFoundException
-import android.content.Context
+import com.example.carinterface.data.SettingsStore
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        val prefs = getSharedPreferences("painel", Context.MODE_PRIVATE)
+        val prefs = SettingsStore(this)
         state.night = prefs.getBoolean("night", true)
         state.userName = prefs.getString("name", "") ?: ""
 

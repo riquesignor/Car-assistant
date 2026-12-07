@@ -1,6 +1,6 @@
 package com.example.carinterface.ui.car
 
-import android.content.SharedPreferences
+import com.example.carinterface.data.SettingsStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -98,7 +98,7 @@ private val fieldKeys = listOf(
 )
 
 @Composable
-fun SettingsScreen(state: CarState, prefs: SharedPreferences) {
+fun SettingsScreen(state: CarState, prefs: SettingsStore) {
     val p = LocalPalette.current
     val values = remember { fieldKeys.associate { it.first to mutableStateOf(prefs.getString(it.first, "") ?: "") } }
 
@@ -141,7 +141,7 @@ fun SettingsScreen(state: CarState, prefs: SharedPreferences) {
             ) { T("Descartar", 14.sp, weight = FontWeight.Medium) }
             Box(
                 Modifier.clip(RoundedCornerShape(14.dp)).background(p.needle).clickable {
-                    prefs.edit().apply { values.forEach { (k, v) -> putString(k, v.value.trim()) } }.apply()
+                    prefs.putAll(values.mapValues { it.value.value.trim() })
                     state.userName = values.getValue("name").value.trim()
                     state.showToast("Ajustes salvos")
                 }.padding(horizontal = 18.dp, vertical = 12.dp)

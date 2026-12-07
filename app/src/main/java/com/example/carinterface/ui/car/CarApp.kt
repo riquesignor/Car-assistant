@@ -1,6 +1,6 @@
 package com.example.carinterface.ui.car
 
-import android.content.SharedPreferences
+import com.example.carinterface.data.SettingsStore
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -79,7 +79,7 @@ import kotlin.math.sin
 private val ptBR: Locale = Locale.forLanguageTag("pt-BR")
 
 @Composable
-fun CarApp(state: CarState, prefs: SharedPreferences, onMic: () -> Unit) {
+fun CarApp(state: CarState, prefs: SettingsStore, onMic: () -> Unit) {
     val p = if (state.night) NightPalette else DayPalette
 
     // relógio interno: música, chamada e mercado andam a cada segundo
@@ -87,7 +87,7 @@ fun CarApp(state: CarState, prefs: SharedPreferences, onMic: () -> Unit) {
         var s = 0L
         while (true) { delay(1000); s++; state.tick(s) }
     }
-    LaunchedEffect(state.night) { prefs.edit().putBoolean("night", state.night).apply() }
+    LaunchedEffect(state.night) { prefs.putBoolean("night", state.night) }
     LaunchedEffect(state.replyStamp) {
         if (state.replyStamp > 0) { delay(3500); state.closeVoice() }
     }

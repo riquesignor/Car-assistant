@@ -18,3 +18,7 @@ local.properties
 .env
 *.keystore
 __pycache__/
+
+# chaves locais de teste (nunca subir)
+*.local.txt
+chaves*

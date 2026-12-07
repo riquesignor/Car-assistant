@@ -1,0 +1,113 @@
+package com.example.carinterface.assistant
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Implementação do LlmProvider com a API Gemini (plano gratuito do Google AI Studio).
+ * Endpoint: generateContent com function declarations (tool calling).
+ * Ajuste MODEL conforme os modelos disponíveis no seu painel do AI Studio.
+ */
+class GeminiProvider(
+    private val apiKey: String,
+    private val model: String = "gemini-2.5-flash"
+) : LlmProvider {
+
+    override suspend fun respond(
+        history: List<Turn>,
+        tools: List<ToolSpec>,
+        context: CarContext
+    ): LlmReply {
+        val body = buildRequest(history, tools, context)
+        val json = post(body)
+        return parseReply(json)
+    }
+
+    private fun buildRequest(history: List<Turn>, tools: List<ToolSpec>, ctx: CarContext): JSONObject {
+        val systemText = """
+            Você é o assistente de voz de um carro. Respostas curtas, em português, sem markdown.
+            Use as ferramentas para executar ações. Se faltar informação essencial, pergunte.
+            Contexto: hora ${ctx.localTime}, velocidade ${ctx.speedKmh ?: "desconhecida"} km/h,
+            posição ${ctx.latitude ?: "?"}, ${ctx.longitude ?: "?"}.
+        """.trimIndent()
+
+        val contents = JSONArray()
+        history.forEach { turn ->
+            val parts = JSONArray()
+            when {
+                turn.toolResult != null -> parts.put(JSONObject().put(
+                    "functionResponse", JSONObject()
+                        .put("name", turn.toolResult.name)
+                        .put("response", JSONObject(turn.toolResult.result))
+                ))
+                turn.text != null -> parts.put(JSONObject().put("text", turn.text))
+            }
+            contents.put(JSONObject()
+                .put("role", if (turn.role == Role.USER) "user" else "model")
+                .put("parts", parts))
+        }
+
+        val declarations = JSONArray()
+        tools.forEach { tool ->
+            val props = JSONObject()
+            tool.parameters.forEach { (name, spec) ->
+                props.put(name, JSONObject()
+                    .put("type", spec.type.name)
+                    .put("description", spec.description))
+            }
+            declarations.put(JSONObject()
+                .put("name", tool.name)
+                .put("description", tool.description)
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", props)
+                    .put("required", JSONArray(tool.required))))
+        }
+
+        return JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
+            .put("contents", contents)
+            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", declarations)))
+    }
+
+    private fun parseReply(json: JSONObject): LlmReply {
+        val parts = json.getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+
+        val speech = StringBuilder()
+        val calls = mutableListOf<ToolCall>()
+        for (i in 0 until parts.length()) {
+            val part = parts.getJSONObject(i)
+            if (part.has("text")) speech.append(part.getString("text"))
+            if (part.has("functionCall")) {
+                val fc = part.getJSONObject("functionCall")
+                val argsJson = fc.optJSONObject("args") ?: JSONObject()
+                val args = argsJson.keys().asSequence().associateWith { argsJson.get(it) }
+                calls += ToolCall(fc.getString("name"), args)
+            }
+        }
+        return LlmReply(speech.toString().ifBlank { null }, calls)
+    }
+
+    private fun post(body: JSONObject): JSONObject {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            // Chave no header, não na URL, para não aparecer em logs.
+            setRequestProperty("x-goog-api-key", apiKey)
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 30_000
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val text = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)
+            .bufferedReader().use { it.readText() }
+        if (conn.responseCode !in 200..299) error("Gemini HTTP ${conn.responseCode}: $text")
+        return JSONObject(text)
+    }
+}

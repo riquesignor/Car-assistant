@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Painel do Carro</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-view="home">
+
+<!-- Ícones (sprite) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="4"/><polygon points="10 9 16 12 10 15 10 9"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></symbol>
+  <symbol id="i-dollar" viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></symbol>
+  <symbol id="i-news" viewBox="0 0 24 24"><path d="M4 4h13a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V4z"/><path d="M19 9h2v9a2 2 0 0 1-2 2"/><line x1="8" y1="8" x2="15" y2="8"/><line x1="8" y1="12" x2="15" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+  <symbol id="i-micoff" viewBox="0 0 24 24"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+</svg>
+
+<div class="app">
+
+  <!-- Barra superior: saudação, comando de voz, velocidade -->
+  <header class="topbar">
+    <div class="greet">
+      <strong id="greeting">Olá</strong>
+      <span id="clock" class="muted">--:--</span>
+    </div>
+
+    <form id="voiceForm" class="voice" autocomplete="off">
+      <button type="button" id="micBtn" class="mic" aria-label="Falar um comando">
+        <svg class="i"><use href="#i-mic"/></svg>
+      </button>
+      <input id="voiceInput" type="text" placeholder="Diga ou digite: “navegar para o aeroporto”" aria-label="Comando de voz">
+      <button type="submit" class="send">Enviar</button>
+    </form>
+
+    <div class="chips">
+      <span id="speedChip" class="chip" title="Velocidade simulada">0 km/h</span>
+    </div>
+  </header>
+
+  <div class="assistant" id="assistant" aria-live="polite">
+    <span class="dot"></span>
+    <span id="assistantText">Diga um comando, por exemplo: “tocar música”, “clima”, “ligar para Carlos” ou “navegar para o aeroporto”.</span>
+  </div>
+
+  <main>
+
+    <!-- Wireframe 2: interface inicial -->
+    <section id="view-home" class="view active" aria-label="Início">
+      <div class="grid">
+
+        <button class="tile" style="--c:var(--c-maps)" data-go="map">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-map"/></svg></span><span class="tile-title">Maps</span></div>
+          <div class="tile-body mini-map">
+            <svg viewBox="0 0 200 110" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <rect class="m-block" width="200" height="110"/>
+              <g class="m-roads-edge"><path d="M0 30H200M0 80H200M50 0V110M120 0V110M175 0V110"/></g>
+              <g class="m-roads"><path d="M0 30H200M0 80H200M50 0V110M120 0V110M175 0V110"/></g>
+              <path class="route" d="M50 100V80H120V30" />
+              <polygon class="car" points="50,92 56,106 50,103 44,106"/>
+            </svg>
+          </div>
+          <div class="tile-foot" id="homeRouteText">Nenhuma rota ativa</div>
+        </button>
+
+        <button class="tile" style="--c:var(--c-spotify)" data-go="map" data-open="music">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-music"/></svg></span><span class="tile-title">Spotify</span></div>
+          <div class="tile-body np">
+            <div class="cover" aria-hidden="true"></div>
+            <div class="np-text">
+              <strong id="homeTrack">Wind of Change</strong>
+              <span id="homeArtist" class="muted">Scorpions</span>
+            </div>
+          </div>
+          <div class="tile-foot"><span id="homeMusicState">Tocando</span></div>
+        </button>
+
+        <button class="tile" style="--c:var(--c-weather)" data-go="map" data-open="weather">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-sun"/></svg></span><span class="tile-title">Clima</span></div>
+          <div class="tile-body">
+            <div class="big">26°</div>
+            <div class="muted">Ensolarado · Jundiaí</div>
+          </div>
+          <div class="tile-foot">Máx 29° · Mín 18°</div>
+        </button>
+
+        <button class="tile" style="--c:var(--c-video)" data-go="media">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-video"/></svg></span><span class="tile-title">YouTube / Netflix</span></div>
+          <div class="tile-body center">
+            <svg class="i xl fill" aria-hidden="true"><use href="#i-play"/></svg>
+          </div>
+          <div class="tile-foot">Só com o carro parado</div>
+        </button>
+
+        <article class="tile static" style="--c:var(--c-ibov)">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-trend"/></svg></span><span class="tile-title">Ibovespa</span></div>
+          <div class="tile-body chart">
+            <div class="value-row"><strong id="ibovVal">—</strong><span id="ibovChg" class="delta">—</span></div>
+            <svg id="ibovSpark" class="spark" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+          <div class="tile-foot">dados simulados</div>
+        </article>
+
+        <article class="tile static" style="--c:var(--c-dollar)">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-dollar"/></svg></span><span class="tile-title">Dólar</span></div>
+          <div class="tile-body chart">
+            <div class="value-row"><strong id="usdVal">—</strong><span id="usdChg" class="delta">—</span></div>
+            <svg id="usdSpark" class="spark" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+          <div class="tile-foot">dados simulados</div>
+        </article>
+
+        <article class="tile static" style="--c:var(--c-news)">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-news"/></svg></span><span class="tile-title">Notícia importante</span></div>
+          <div class="tile-body"><p class="headline">Trânsito intenso na Marginal por causa de obras na pista expressa.</p></div>
+          <div class="tile-foot">manchete de exemplo</div>
+        </article>
+
+        <article class="tile static" style="--c:var(--c-news)">
+          <div class="tile-head"><span class="badge"><svg class="i"><use href="#i-news"/></svg></span><span class="tile-title">Notícia importante</span></div>
+          <div class="tile-body"><p class="headline">Previsão de chuva forte para o fim da tarde na região.</p></div>
+          <div class="tile-foot">manchete de exemplo</div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- Wireframes 4 e 5: mapa com painéis que aparecem por comando de voz -->
+    <section id="view-map" class="view" aria-label="Mapa">
+      <div class="map-layout" id="mapLayout">
+
+        <div class="map-wrap">
+          <svg id="mapSvg" viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Mapa de navegação (ilustração)">
+            <rect class="m-bg" width="800" height="500"/>
+            <path class="m-water" d="M0 440 Q120 400 240 450 T520 462 T800 430 V500 H0Z"/>
+            <rect class="m-park" x="580" y="280" width="190" height="90" rx="18"/>
+            <g class="m-buildings">
+              <rect x="150" y="130" width="100" height="100" rx="8"/>
+              <rect x="300" y="130" width="100" height="100" rx="8"/>
+              <rect x="590" y="130" width="90" height="100" rx="8"/>
+              <rect x="150" y="270" width="100" height="90" rx="8"/>
+              <rect x="300" y="270" width="100" height="90" rx="8"/>
+              <rect x="440" y="270" width="100" height="90" rx="8"/>
+              <rect x="20" y="130" width="80" height="100" rx="8"/>
+              <rect x="20" y="270" width="80" height="90" rx="8"/>
+              <rect x="150" y="20" width="100" height="70" rx="8"/>
+              <rect x="300" y="20" width="100" height="70" rx="8"/>
+              <rect x="590" y="20" width="160" height="70" rx="8"/>
+            </g>
+            <g class="m-roads-edge" fill="none">
+              <path d="M0 110H800M0 250H800M0 380H800M120 0V500M270 0V500M420 0V500M560 0V500M700 0V500"/>
+            </g>
+            <g class="m-roads" fill="none">
+              <path d="M0 110H800M0 250H800M0 380H800M120 0V500M270 0V500M420 0V500M560 0V500M700 0V500"/>
+            </g>
+            <g class="m-labels">
+              <text x="30" y="106">Rua das Flores</text>
+              <text x="300" y="246">Av. Principal</text>
+              <text x="570" y="376">Rua do Comércio</text>
+              <text x="276" y="470" transform="rotate(-90 276 470)">Rua Nova</text>
+            </g>
+            <g id="routeG" class="hidden">
+              <rect class="m-dest" x="430" y="20" width="120" height="70" rx="10"/>
+              <text id="mapDestLabel" class="m-dest-text" x="490" y="60" text-anchor="middle">DESTINO</text>
+              <path class="route" d="M270 395V250H490V110"/>
+              <circle class="pin-halo" cx="490" cy="104" r="14"/>
+              <circle class="pin" cx="490" cy="104" r="7"/>
+            </g>
+            <polygon class="car" points="270,366 287,402 270,393 253,402"/>
+          </svg>
+
+          <div class="nav-card" id="navCard">
+            <div class="nav-empty" id="navEmpty">
+              <strong>Sem rota ativa</strong>
+              <span class="muted">Diga “navegar para …”</span>
+            </div>
+            <div class="nav-active" id="navActive" hidden>
+              <span class="nav-label">Destino</span>
+              <strong id="navDest">—</strong>
+              <span id="navInfo" class="muted">—</span>
+              <button type="button" class="ghost" data-action="route-end">Encerrar rota</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="side" id="sidePanels">
+
+          <section class="panel" id="panel-music" style="--c:var(--c-spotify)" hidden>
+            <header class="panel-head"><span class="badge"><svg class="i"><use href="#i-music"/></svg></span><span class="tile-title">Música</span>
+              <button type="button" class="x" data-action="close-panel" data-panel="music" aria-label="Fechar painel de música"><svg class="i"><use href="#i-close"/></svg></button></header>
+            <div class="np">
+              <div class="cover" aria-hidden="true"></div>
+              <div class="np-text">
+                <strong id="musicTitle">Wind of Change</strong>
+                <span id="musicArtist" class="muted">Scorpions</span>
+              </div>
+            </div>
+            <div class="progress" role="progressbar" aria-label="Progresso da faixa" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress">
+              <div class="bar"><div class="fill" id="progressFill"></div><div class="knob" id="progressKnob"></div></div>
+              <div class="times"><span id="tNow">0:00</span><span id="tLen">0:00</span></div>
+            </div>
+            <div class="controls">
+              <button type="button" class="ctl" data-action="music-prev" aria-label="Anterior"><svg class="i"><use href="#i-prev"/></svg></button>
+              <button type="button" class="ctl main" data-action="music-toggle" aria-label="Pausar ou tocar"><svg class="i fill" id="toggleIcon"><use href="#i-pause"/></svg></button>
+              <button type="button" class="ctl" data-action="music-next" aria-label="Próxima"><svg class="i"><use href="#i-next"/></svg></button>
+            </div>
+          </section>
+
+          <section class="panel" id="panel-weather" style="--c:var(--c-weather)" hidden>
+            <header class="panel-head"><span class="badge"><svg class="i"><use href="#i-sun"/></svg></span><span class="tile-title">Clima</span>
+              <button type="button" class="x" data-action="close-panel" data-panel="weather" aria-label="Fechar painel de clima"><svg class="i"><use href="#i-close"/></svg></button></header>
+            <div class="wx-now">
+              <svg class="i xl" aria-hidden="true"><use href="#i-sun"/></svg>
+              <div>
+                <div class="big">26°</div>
+                <div class="muted">Ensolarado · Jundiaí</div>
+              </div>
+            </div>
+            <ul class="forecast" id="forecast"></ul>
+          </section>
+
+          <section class="panel" id="panel-call" style="--c:var(--c-ibov)" hidden>
+            <header class="panel-head"><span class="badge"><svg class="i"><use href="#i-phone"/></svg></span><span class="tile-title">Chamada</span></header>
+            <div class="call-who">
+              <strong id="callName">Carlos</strong>
+              <span id="callTime" class="muted">0:00</span>
+            </div>
+            <div class="controls">
+              <button type="button" class="ctl" data-action="call-mute" id="muteBtn" aria-label="Silenciar microfone" aria-pressed="false"><svg class="i"><use href="#i-micoff"/></svg></button>
+              <button type="button" class="ctl" data-action="call-speaker" id="speakerBtn" aria-label="Alto-falante" aria-pressed="false"><svg class="i"><use href="#i-speaker"/></svg></button>
+              <button type="button" class="ctl end" data-action="call-end" aria-label="Encerrar chamada"><svg class="i hang"><use href="#i-phone"/></svg></button>
+            </div>
+          </section>
+
+        </aside>
+      </div>
+    </section>
+
+    <!-- Wireframe 3: interface de mídia -->
+    <section id="view-media" class="view" aria-label="Mídia">
+      <div class="media-stage">
+        <div class="media-tabs" role="tablist">
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-source="YouTube">YouTube</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-source="Netflix">Netflix</button>
+        </div>
+        <div class="media-screen">
+          <div class="media-content">
+            <svg class="i xl fill" aria-hidden="true"><use href="#i-play"/></svg>
+            <strong id="mediaSource">YouTube</strong>
+            <span class="muted">Aqui rodaria apenas o conteúdo.</span>
+          </div>
+          <div class="lock" id="mediaLock" hidden>
+            <svg class="i xl" aria-hidden="true"><use href="#i-lock"/></svg>
+            <strong>Vídeo bloqueado por segurança</strong>
+            <span>O veículo está em movimento. O vídeo volta quando o carro parar.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Wireframe 1: configuração -->
+    <section id="view-config" class="view" aria-label="Configuração">
+      <form id="configForm" class="config" autocomplete="off">
+        <h2>Configuração</h2>
+
+        <label class="field">
+          <span class="field-label"><span class="letter">N</span>Nome</span>
+          <input id="cfg-name" name="name" type="text" placeholder="Carlos">
+        </label>
+
+        <label class="field">
+          <span class="field-label"><span class="letter">G</span>API Gemini</span>
+          <span class="secret"><input id="cfg-gemini" type="password" placeholder="Cole a chave aqui"><button type="button" class="reveal" aria-label="Mostrar ou ocultar chave">mostrar</button></span>
+        </label>
+
+        <label class="field">
+          <span class="field-label"><span class="letter">N</span>API Nvidia</span>
+          <span class="secret"><input id="cfg-nvidia" type="password" placeholder="Cole a chave aqui"><button type="button" class="reveal" aria-label="Mostrar ou ocultar chave">mostrar</button></span>
+        </label>
+
+        <label class="field">
+          <span class="field-label"><span class="letter">M</span>API Mistral</span>
+          <span class="secret"><input id="cfg-mistral" type="password" placeholder="Cole a chave aqui"><button type="button" class="reveal" aria-label="Mostrar ou ocultar chave">mostrar</button></span>
+        </label>
+
+        <label class="field">
+          <span class="field-label"><span class="letter">S</span>API Spotify (Client ID)</span>
+          <span class="secret"><input id="cfg-spotify" type="password" placeholder="Cole o Client ID aqui"><button type="button" class="reveal" aria-label="Mostrar ou ocultar chave">mostrar</button></span>
+        </label>
+
+        <label class="field">
+          <span class="field-label"><span class="letter">G</span>API Google Maps</span>
+          <span class="secret"><input id="cfg-maps" type="password" placeholder="Cole a chave aqui"><button type="button" class="reveal" aria-label="Mostrar ou ocultar chave">mostrar</button></span>
+        </label>
+
+        <p class="note">Protótipo: as chaves ficam apenas neste navegador (localStorage). No app Android, use armazenamento criptografado.</p>
+
+        <div class="actions">
+          <button type="submit" class="primary">Salvar</button>
+          <button type="button" class="ghost" id="discardBtn">Descartar</button>
+        </div>
+      </form>
+    </section>
+
+  </main>
+
+  <!-- Barra inferior: modo claro/escuro, início/simulador, configuração -->
+  <footer class="bottombar">
+    <button type="button" class="round" id="themeBtn" aria-label="Alternar modo claro e escuro">
+      <svg class="i" id="themeIcon"><use href="#i-sun"/></svg>
+    </button>
+
+    <div class="center">
+      <button type="button" class="round" data-go="home" aria-label="Início"><svg class="i"><use href="#i-home"/></svg></button>
+      <label class="sim" title="Simula a velocidade do veículo (bloqueia vídeo acima de 5 km/h)">
+        <span>Velocidade</span>
+        <input id="speedRange" type="range" min="0" max="120" step="1" value="0" aria-label="Velocidade simulada em km/h">
+        <output id="speedOut">0 km/h</output>
+      </label>
+    </div>
+
+    <button type="button" class="round" data-go="config" aria-label="Configuração">
+      <svg class="i"><use href="#i-sliders"/></svg>
+    </button>
+  </footer>
+
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

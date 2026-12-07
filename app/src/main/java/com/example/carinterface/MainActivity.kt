@@ -1,47 +1,75 @@
 package com.example.carinterface
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import com.example.carinterface.ui.theme.CarInterfaceTheme
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.example.carinterface.ui.car.CarApp
+import com.example.carinterface.ui.car.CarState
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private val state = CarState()
+    private var tts: TextToSpeech? = null
+
+    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        state.listening = false
+        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (result.resultCode == RESULT_OK && !text.isNullOrBlank()) speak(state.handle(text))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            CarInterfaceTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
-            }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
+        val prefs = getSharedPreferences("painel", Context.MODE_PRIVATE)
+        state.night = prefs.getBoolean("night", true)
+        state.userName = prefs.getString("name", "") ?: ""
+
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("pt-BR")
+        }
+
+        setContent { CarApp(state, prefs, ::listen) }
+    }
+
+    private fun listen() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale um comando")
+        }
+        try {
+            state.openVoice()
+            state.listening = true
+            speech.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            state.listening = false
+            state.showToast("Reconhecimento de voz indisponível. Digite o comando.")
         }
     }
-}
 
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
+    private fun speak(text: String) {
+        if (text.isNotBlank()) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply")
+    }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    CarInterfaceTheme {
-        Greeting("Android")
+    override fun onDestroy() {
+        tts?.shutdown()
+        super.onDestroy()
     }
 }

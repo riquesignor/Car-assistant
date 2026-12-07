@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,23 +38,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.carinterface.data.Quote
+import com.example.carinterface.data.Weather
+import com.example.carinterface.data.WeatherKind
 import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
 
 private val cardShape = RoundedCornerShape(26.dp)
+private val ptBR: Locale = Locale.forLanguageTag("pt-BR")
 
 @Composable
 fun HomeScreen(state: CarState) {
@@ -65,13 +73,13 @@ fun HomeScreen(state: CarState) {
             Column(Modifier.weight(2f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicCard(state, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    WeatherCard(Modifier.weight(1f).fillMaxHeight())
+                    WeatherCard(state, Modifier.weight(1f).fillMaxHeight())
                     MarketCard(state, Modifier.weight(1f).fillMaxHeight())
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
-        NewsStrip(Modifier.fillMaxWidth().height(36.dp))
+        NewsStrip(state, Modifier.fillMaxWidth().height(36.dp))
     }
 }
 
@@ -109,8 +117,11 @@ private fun TopBar(state: CarState) {
 @Composable
 private fun MapCard(state: CarState, modifier: Modifier) {
     val p = LocalPalette.current
-    Box(modifier.clip(cardShape).background(p.surface).clickable { state.screen = Screen.Map }) {
-        MapArt(Modifier.fillMaxSize(), showRoute = false, routeProgress = 0f, car = Offset(320f, 300f))
+    val actions = LocalActions.current
+    Box(modifier.clip(cardShape).background(p.surface)) {
+        if (state.gpsAllowed) LiveMap(state, interactive = false, modifier = Modifier.fillMaxSize())
+        // toque no cartão abre o mapa grande (por cima do mapa, que não recebe toques aqui)
+        Box(Modifier.fillMaxSize().clickable { state.screen = Screen.Map })
         Column(
             Modifier
                 .align(Alignment.BottomStart)
@@ -120,13 +131,20 @@ private fun MapCard(state: CarState, modifier: Modifier) {
         ) {
             val r = state.route
             T(
-                if (r == null) "Para onde vamos?" else "${r.dest}, ${r.minutes} min",
+                when {
+                    !state.gpsAllowed -> "Localização desligada"
+                    r != null -> "${r.dest}, ${minutes(state.remainingS)}"
+                    else -> "Para onde vamos?"
+                },
                 19.sp, weight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 2.dp),
             )
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Casa", { state.startRoute("Casa") }, "12 min")
-                Chip("Trabalho", { state.startRoute("Trabalho") }, "25 min")
+                if (!state.gpsAllowed) Chip("Permitir", { actions.requestPermissions() })
+                else {
+                    Chip("Casa", { actions.navigate("Casa") })
+                    Chip("Trabalho", { actions.navigate("Trabalho") })
+                }
             }
         }
     }
@@ -134,6 +152,8 @@ private fun MapCard(state: CarState, modifier: Modifier) {
 
 @Composable
 private fun MusicCard(state: CarState, modifier: Modifier) {
+    val actions = LocalActions.current
+    val np = state.nowPlaying
     Box(
         modifier
             .clip(cardShape)
@@ -148,22 +168,44 @@ private fun MusicCard(state: CarState, modifier: Modifier) {
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AlbumArt(Modifier.size(62.dp), 16)
+                AlbumArt(Modifier.size(62.dp), 16, np?.art)
                 Column(Modifier.weight(1f)) {
-                    T(state.track.title, 19.sp, Color.White, FontWeight.Medium, maxLines = 1)
-                    T(state.track.artist, 14.sp, Color.White.copy(alpha = .75f), maxLines = 1)
+                    when {
+                        !state.mediaAccess -> {
+                            T("Ligue o controle de música", 19.sp, Color.White, FontWeight.Medium, maxLines = 1)
+                            T("Toque aqui e ative o Car interface", 14.sp, Color.White.copy(alpha = .75f), maxLines = 1,
+                                modifier = Modifier.clickable { actions.requestMediaAccess() })
+                        }
+                        np == null -> {
+                            T("Nada tocando", 19.sp, Color.White, FontWeight.Medium, maxLines = 1)
+                            T("Diga “tocar” e o nome da música", 14.sp, Color.White.copy(alpha = .75f), maxLines = 1)
+                        }
+                        else -> {
+                            T(np.title, 19.sp, Color.White, FontWeight.Medium, maxLines = 1)
+                            T(listOfNotNull(np.artist.ifBlank { null }, np.app).joinToString(" · "), 14.sp, Color.White.copy(alpha = .75f), maxLines = 1)
+                        }
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                ProgressLine(state.trackPos / state.track.length.toFloat(), Color.White.copy(alpha = .22f), Color.White, Modifier.weight(1f))
-                Transport(state, Color.White, Color.White, Color(0xFF1C1030))
+                val frac = if (np != null && np.durationMs > 0) state.positionMs / np.durationMs.toFloat() else 0f
+                ProgressLine(frac, Color.White.copy(alpha = .22f), Color.White, Modifier.weight(1f))
+                if (!state.mediaAccess) {
+                    Chip("Ativar", { actions.requestMediaAccess() })
+                } else {
+                    Transport(state, Color.White, Color.White, Color(0xFF1C1030))
+                }
             }
         }
     }
 }
 
 @Composable
-fun AlbumArt(modifier: Modifier, radius: Int) {
+fun AlbumArt(modifier: Modifier, radius: Int, art: ImageBitmap? = null) {
+    if (art != null) {
+        Image(art, null, modifier.clip(RoundedCornerShape(radius.dp)), contentScale = ContentScale.Crop)
+        return
+    }
     Box(
         modifier
             .clip(RoundedCornerShape(radius.dp))
@@ -176,30 +218,78 @@ fun AlbumArt(modifier: Modifier, radius: Int) {
 }
 
 @Composable
-private fun WeatherCard(modifier: Modifier) {
+private fun WeatherCard(state: CarState, modifier: Modifier) {
+    val p = LocalPalette.current
+    val w = state.weather
+    Box(modifier.clip(cardShape).background(p.surface)) {
+        WeatherGlyph(w, Modifier.size(86.dp).align(Alignment.TopEnd).offset(x = 10.dp, y = (-10).dp))
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            if (w == null) {
+                T("--°", 46.sp, weight = FontWeight.Medium)
+                Spacer(Modifier.height(4.dp))
+                T(if (state.gpsAllowed) "Carregando o clima…" else "Clima precisa da localização", 14.sp, maxLines = 2)
+            } else {
+                T("${w.tempC}°", 46.sp, weight = FontWeight.Medium)
+                Spacer(Modifier.height(4.dp))
+                T(w.description + (w.city?.let { " em $it" } ?: ""), 14.sp, maxLines = 2)
+                T("Máxima de ${w.maxC}°, mínima de ${w.minC}°", 12.5.sp, p.muted, maxLines = 2)
+            }
+        }
+    }
+}
+
+/** Desenho do clima: sol, lua, nuvem, chuva ou raio. */
+@Composable
+fun WeatherGlyph(w: Weather?, modifier: Modifier) {
     val p = LocalPalette.current
     val spin = rememberInfiniteTransition(label = "sun")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(40_000, easing = LinearEasing)), label = "rays")
-    Box(modifier.clip(cardShape).background(p.surface)) {
-        Canvas(Modifier.size(86.dp).align(Alignment.TopEnd).offset(x = 14.dp, y = (-14).dp)) {
-            val c = center
-            val u = size.minDimension / 100f
-            drawCircle(p.sun, 20 * u, c)
+    val kind = w?.kind ?: WeatherKind.Cloudy
+    val day = w?.isDay ?: true
+    val cloudColor = p.muted
+    Canvas(modifier) {
+        val u = size.minDimension / 100f
+        fun sun(cx: Float, cy: Float, r: Float) {
+            val c = Offset(cx * u, cy * u)
+            drawCircle(p.sun, r * u, c)
             rotate(angle, c) {
-                val rays = listOf(
-                    Offset(50f, 12f) to Offset(50f, 22f), Offset(50f, 78f) to Offset(50f, 88f),
-                    Offset(12f, 50f) to Offset(22f, 50f), Offset(78f, 50f) to Offset(88f, 50f),
-                    Offset(23f, 23f) to Offset(30f, 30f), Offset(70f, 70f) to Offset(77f, 77f),
-                    Offset(23f, 77f) to Offset(30f, 70f), Offset(70f, 30f) to Offset(77f, 23f),
-                )
-                rays.forEach { (a, b) -> drawLine(p.sun, a * u, b * u, 4 * u, StrokeCap.Round) }
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val s = Offset(c.x + (r + 8) * u * kotlin.math.cos(a).toFloat(), c.y + (r + 8) * u * kotlin.math.sin(a).toFloat())
+                    val e = Offset(c.x + (r + 16) * u * kotlin.math.cos(a).toFloat(), c.y + (r + 16) * u * kotlin.math.sin(a).toFloat())
+                    drawLine(p.sun, s, e, 4 * u, StrokeCap.Round)
+                }
             }
         }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            T("26°", 46.sp, weight = FontWeight.Medium)
-            Spacer(Modifier.height(4.dp))
-            T("Ensolarado em Jundiaí", 14.sp, maxLines = 2)
-            T("Máxima de 29°, mínima de 18°", 12.5.sp, p.muted, maxLines = 2)
+        fun moon(cx: Float, cy: Float, r: Float) {
+            drawCircle(p.sun, r * u, Offset(cx * u, cy * u))
+            drawCircle(p.surface, r * u * .85f, Offset((cx + r * .45f) * u, (cy - r * .35f) * u))
+        }
+        fun cloud(color: Color) {
+            drawCircle(color, 16 * u, Offset(38 * u, 58 * u))
+            drawCircle(color, 21 * u, Offset(56 * u, 50 * u))
+            drawCircle(color, 14 * u, Offset(72 * u, 60 * u))
+            drawRoundRect(color, Offset(24 * u, 58 * u), Size(62 * u, 16 * u), androidx.compose.ui.geometry.CornerRadius(8 * u))
+        }
+        when (kind) {
+            WeatherKind.Clear -> if (day) sun(50f, 50f, 20f) else moon(50f, 50f, 22f)
+            WeatherKind.Cloudy, WeatherKind.Fog -> {
+                if (day) sun(34f, 36f, 13f) else moon(34f, 36f, 13f)
+                cloud(cloudColor)
+                if (kind == WeatherKind.Fog) for (y in listOf(84f, 92f)) drawLine(cloudColor, Offset(26 * u, y * u), Offset(84 * u, y * u), 4 * u, StrokeCap.Round)
+            }
+            WeatherKind.Rain, WeatherKind.Snow -> {
+                cloud(cloudColor)
+                for (x in listOf(36f, 52f, 68f)) {
+                    if (kind == WeatherKind.Rain) drawLine(p.sky, Offset(x * u, 80 * u), Offset((x - 4) * u, 92 * u), 4 * u, StrokeCap.Round)
+                    else drawCircle(Color.White, 3.5f * u, Offset(x * u, 86 * u))
+                }
+            }
+            WeatherKind.Storm -> {
+                cloud(cloudColor)
+                val bolt = Path().apply { moveTo(56 * u, 74 * u); lineTo(46 * u, 88 * u); lineTo(54 * u, 88 * u); lineTo(48 * u, 100 * u) }
+                drawPath(bolt, p.sun, style = Stroke(4 * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
         }
     }
 }
@@ -211,26 +301,35 @@ private fun MarketCard(state: CarState, modifier: Modifier) {
         modifier.clip(cardShape).background(p.surface).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
-        MarketRow("Ibovespa", state.ibov) { "%,d pts".format(Locale.forLanguageTag("pt-BR"), it.toLong()) }
-        MarketRow("Dólar", state.usd) { "R$ " + "%.2f".format(Locale.forLanguageTag("pt-BR"), it) }
+        if (state.ibov == null && state.usd == null) {
+            T("Cotações", 13.sp, p.muted)
+            T(if (state.marketError) "Sem conexão com o mercado" else "Carregando…", 15.sp, maxLines = 2)
+        } else {
+            MarketRow("Ibovespa", state.ibov) { "%,d pts".format(ptBR, it.toLong()) }
+            MarketRow("Dólar", state.usd) { "R$ " + "%.2f".format(ptBR, it) }
+        }
     }
 }
 
 @Composable
-private fun MarketRow(label: String, data: List<Double>, format: (Double) -> String) {
+private fun MarketRow(label: String, q: Quote?, format: (Double) -> String) {
     val p = LocalPalette.current
-    if (data.size < 2) return
-    val pct = (data.last() - data.first()) / data.first() * 100
+    if (q == null) {
+        Column { T(label, 13.sp, p.muted); T("--", 18.sp, weight = FontWeight.Medium) }
+        return
+    }
+    val pct = q.changePct
     val up = pct >= 0
     val color = if (up) p.up else p.down
+    val data = q.series
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
             T(label, 13.sp, p.muted)
-            T((if (up) "+" else "−") + "%.2f%%".format(Locale.forLanguageTag("pt-BR"), abs(pct)), 12.5.sp, color, FontWeight.Medium)
+            T((if (up) "+" else "−") + "%.2f%%".format(ptBR, abs(pct)), 12.5.sp, color, FontWeight.Medium)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            T(format(data.last()), 18.sp, weight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
-            Canvas(Modifier.width(64.dp).height(24.dp)) {
+            T(format(q.price), 18.sp, weight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
+            if (data.size >= 2) Canvas(Modifier.width(64.dp).height(24.dp)) {
                 val min = data.min(); val max = data.max(); val range = (max - min).takeIf { it > 0 } ?: 1.0
                 val path = Path()
                 data.forEachIndexed { i, v ->
@@ -245,17 +344,23 @@ private fun MarketRow(label: String, data: List<Double>, format: (Double) -> Str
 }
 
 @Composable
-private fun NewsStrip(modifier: Modifier) {
+private fun NewsStrip(state: CarState, modifier: Modifier) {
     val p = LocalPalette.current
+    val items = state.news
     var index by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(8000); index = (index + 1) % newsItems.size } }
+    LaunchedEffect(items) {
+        index = 0
+        while (items.size > 1) { delay(8000); index = (index + 1) % items.size }
+    }
     Row(
         modifier.clip(RoundedCornerShape(14.dp)).background(p.rail).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(CarIcons.News, null, tint = p.sky, modifier = Modifier.size(18.dp))
-        Crossfade(index, Modifier.weight(1f), label = "news") { i -> T(newsItems[i], 14.sp, maxLines = 1) }
-        T("exemplo", 12.sp, p.muted)
+        Crossfade(if (items.isEmpty()) -1 else index, Modifier.weight(1f), label = "news") { i ->
+            T(items.getOrNull(i) ?: "Carregando as notícias…", 14.sp, maxLines = 1)
+        }
+        T("g1", 12.sp, p.muted)
     }
 }

@@ -79,23 +79,19 @@ import kotlin.math.sin
 private val ptBR: Locale = Locale.forLanguageTag("pt-BR")
 
 @Composable
-fun CarApp(state: CarState, prefs: SettingsStore, onMic: () -> Unit) {
+fun CarApp(state: CarState, prefs: SettingsStore, actions: CarActions, onMic: () -> Unit) {
     val p = if (state.night) NightPalette else DayPalette
 
-    // relógio interno: música, chamada e mercado andam a cada segundo
-    LaunchedEffect(Unit) {
-        var s = 0L
-        while (true) { delay(1000); s++; state.tick(s) }
-    }
     LaunchedEffect(state.night) { prefs.putBoolean("night", state.night) }
     LaunchedEffect(state.replyStamp) {
-        if (state.replyStamp > 0) { delay(3500); state.closeVoice() }
+        // fecha a folha depois de dar tempo de ler a resposta
+        if (state.replyStamp > 0) { delay(6000); if (!state.listening && !state.thinking) state.closeVoice() }
     }
     LaunchedEffect(state.toastStamp) {
         if (state.toastStamp > 0) { delay(2200); state.toast = null }
     }
 
-    CompositionLocalProvider(LocalPalette provides p) {
+    CompositionLocalProvider(LocalPalette provides p, LocalActions provides actions) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -268,10 +264,11 @@ private fun MicButton(listening: Boolean, onClick: () -> Unit, modifier: Modifie
 /* ---------------- Folha do assistente ---------------- */
 
 private val suggestions = listOf(
-    "Navegar para o aeroporto" to "navegar para o aeroporto",
+    "Ir para casa" to "navegar para casa",
     "Tocar Djavan" to "tocar Djavan",
     "Clima" to "como está o clima",
-    "Ligar para Carlos" to "ligar para Carlos",
+    "Dólar hoje" to "quanto está o dólar",
+    "Notícias" to "quais as notícias",
 )
 
 @Composable
@@ -283,9 +280,10 @@ private fun VoiceSheet(state: CarState, modifier: Modifier) {
         exit = fadeOut() + slideOutVertically { it / 3 },
         modifier = modifier.fillMaxWidth(),
     ) {
+        val actions = LocalActions.current
         var text by remember { mutableStateOf("") }
         val submit = {
-            if (text.isNotBlank()) { state.handle(text); text = "" }
+            if (text.isNotBlank()) { actions.command(text); text = "" }
         }
         Column(
             Modifier
@@ -296,11 +294,12 @@ private fun VoiceSheet(state: CarState, modifier: Modifier) {
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Bars(state.listening)
+                Bars(state.listening || state.thinking)
                 T(
                     when {
                         state.listening -> "Ouvindo"
-                        state.heard != null -> "Assistente"
+                        state.thinking -> "Pensando…"
+                        state.heard != null -> if (state.usingAi) "Assistente (Gemini)" else "Assistente"
                         else -> "Toque no microfone ou digite"
                     },
                     14.sp, p.muted,
@@ -317,7 +316,7 @@ private fun VoiceSheet(state: CarState, modifier: Modifier) {
             if (state.heard == null) {
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    suggestions.forEach { (label, cmd) -> Chip(label, { state.handle(cmd) }) }
+                    suggestions.forEach { (label, cmd) -> Chip(label, { actions.command(cmd) }) }
                 }
             }
             Spacer(Modifier.height(10.dp))

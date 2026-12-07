@@ -1,9 +1,13 @@
 package com.example.carinterface.ui.car
 
-import com.example.carinterface.data.SettingsStore
+import android.annotation.SuppressLint
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,9 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,12 +38,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.carinterface.data.SettingsStore
 import kotlin.math.roundToInt
 
 /* ---------------- Vídeo ---------------- */
@@ -57,30 +65,94 @@ fun MediaScreen(state: CarState) {
                 ) { T(name, 14.sp, if (on) p.bg else p.text, FontWeight.Medium) }
             }
             Spacer(Modifier.weight(1f))
-            T(if (state.moving) "Carro em movimento" else "Carro parado", 13.sp, if (state.moving) p.needle else p.up)
+            T(
+                when {
+                    !state.gpsAllowed -> "Sem GPS: vídeo bloqueado"
+                    state.moving -> "Carro em movimento, ${state.speed.roundToInt()} km/h"
+                    else -> "Carro parado"
+                },
+                13.sp, if (state.moving || !state.gpsAllowed) p.needle else p.up,
+            )
         }
-        Box(
-            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(26.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF2B3E6B), Color(0xFF8A3B2E), Color(0xFF1A1F2E))))
-        ) {
-            Column(Modifier.align(Alignment.BottomStart).padding(22.dp)) {
-                T(if (tab == "YouTube") "Estrada da Serra ao amanhecer" else "Série: Rota 66", 22.sp, Color.White, FontWeight.Medium)
-                T(if (tab == "YouTube") "Canal Viagens, 12 min" else "Temporada 1, episódio 3", 14.sp, Color.White.copy(alpha = .75f))
+        // sem GPS não dá para saber se o carro está parado: por segurança, bloqueia
+        val locked = state.moving || !state.gpsAllowed
+        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(26.dp)).background(Color.Black)) {
+            if (tab == "YouTube") YouTubeView(locked, Modifier.fillMaxSize()) else NetflixCard(state)
+            if (locked) LockOverlay(state)
+        }
+    }
+}
+
+/** YouTube de verdade dentro do app; pausa sozinho quando o carro anda. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun YouTubeView(locked: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
+    val web = remember {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = true
+            webViewClient = WebViewClient()
+            webChromeClient = WebChromeClient()
+            loadUrl("https://m.youtube.com")
+        }
+    }
+    DisposableEffect(Unit) { onDispose { web.stopLoading(); web.destroy() } }
+    LaunchedEffect(locked) {
+        if (locked) {
+            web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause()})", null)
+            web.onPause()
+        } else {
+            web.onResume()
+        }
+    }
+    AndroidView(factory = { web }, modifier = modifier)
+}
+
+@Composable
+private fun NetflixCard(state: CarState) {
+    val actions = LocalActions.current
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A0A0E), Color(0xFF120406)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            T("Netflix", 30.sp, Color(0xFFE50914), FontWeight.Bold)
+            T("A Netflix só roda no app dela.", 16.sp, Color.White)
+            T("Ela abre com o carro parado, e o bloqueio automático não funciona lá dentro.", 14.sp, Color.White.copy(alpha = .7f))
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFFE50914))
+                    .clickable(enabled = !state.moving) { actions.openNetflix() }
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
+            ) { T("Abrir a Netflix", 15.sp, Color.White, FontWeight.Medium) }
+        }
+    }
+}
+
+@Composable
+private fun LockOverlay(state: CarState) {
+    val p = LocalPalette.current
+    val actions = LocalActions.current
+    Box(
+        Modifier.fillMaxSize().background(Color(0xF20F1A33))
+            // engole os toques para ninguém dar play por baixo
+            .clickable(remember { MutableInteractionSource() }, null) {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(64.dp).clip(CircleShape).background(p.needle), contentAlignment = Alignment.Center) {
+                Icon(CarIcons.Lock, null, tint = p.needleInk, modifier = Modifier.size(30.dp))
             }
-            if (!state.moving) {
-                Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = .92f)), contentAlignment = Alignment.Center) {
-                    Icon(CarIcons.Play, "Assistir", tint = Color(0xFF0F1A33), modifier = Modifier.size(34.dp))
-                }
+            if (!state.gpsAllowed) {
+                T("Vídeo precisa do GPS", 20.sp, Color.White, FontWeight.Medium)
+                T("Sem localização não dá para saber se o carro está parado.", 14.sp, Color.White.copy(alpha = .75f))
+                Spacer(Modifier.height(4.dp))
+                Chip("Permitir localização", { actions.requestPermissions() })
             } else {
-                Box(Modifier.fillMaxSize().background(Color(0xE60F1A33)), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(64.dp).clip(CircleShape).background(p.needle), contentAlignment = Alignment.Center) {
-                            Icon(CarIcons.Lock, null, tint = p.needleInk, modifier = Modifier.size(30.dp))
-                        }
-                        T("Vídeo pausado enquanto o carro anda", 20.sp, Color.White, FontWeight.Medium)
-                        T("Ele volta sozinho quando você parar.", 14.sp, Color.White.copy(alpha = .75f))
-                    }
-                }
+                T("Vídeo pausado enquanto o carro anda", 20.sp, Color.White, FontWeight.Medium)
+                T("Ele volta quando você parar.", 14.sp, Color.White.copy(alpha = .75f))
             }
         }
     }
@@ -88,55 +160,42 @@ fun MediaScreen(state: CarState) {
 
 /* ---------------- Ajustes ---------------- */
 
-private val fieldKeys = listOf(
-    Triple("name", "Seu nome", false),
-    Triple("gemini", "Chave do Gemini", true),
-    Triple("nvidia", "Chave da NVIDIA", true),
-    Triple("mistral", "Chave da Mistral", true),
-    Triple("spotify", "Spotify Client ID", true),
-    Triple("maps", "Chave do Google Maps", true),
+private data class FieldSpec(val key: String, val label: String, val secret: Boolean, val hint: String)
+
+private val fields = listOf(
+    FieldSpec("name", "Seu nome", false, "Como o painel chama você"),
+    FieldSpec("gemini", "Chave do Gemini", true, "aistudio.google.com, grátis"),
+    FieldSpec("casa", "Endereço de casa", false, "Rua, número, cidade"),
+    FieldSpec("trabalho", "Endereço do trabalho", false, "Rua, número, cidade"),
 )
 
 @Composable
 fun SettingsScreen(state: CarState, prefs: SettingsStore) {
     val p = LocalPalette.current
-    val values = remember { fieldKeys.associate { it.first to mutableStateOf(prefs.getString(it.first, "") ?: "") } }
+    val actions = LocalActions.current
+    val values = remember { fields.associate { it.key to mutableStateOf(prefs.getString(it.key)) } }
 
     Column(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).background(p.surface).verticalScroll(rememberScrollState()).padding(22.dp),
+        Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).background(p.surface)
+            .imePadding()
+            .verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         T("Ajustes", 24.sp, weight = FontWeight.Medium)
-        fieldKeys.chunked(2).forEach { pair ->
+        T("Tudo fica salvo só neste celular. A chave e os endereços são guardados cifrados.", 13.sp, p.muted)
+        fields.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                pair.forEach { (key, label, secret) ->
-                    Field(label, values.getValue(key).value, secret, Modifier.weight(1f)) { values.getValue(key).value = it }
+                pair.forEach { f ->
+                    Field(f.label, f.hint, values.getValue(f.key).value, f.secret, Modifier.weight(1f)) { values.getValue(f.key).value = it }
                 }
             }
         }
 
-        T("Velocidade simulada (até o GPS entrar)", 15.sp, weight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chip("Parado", { state.speed = 0f })
-            Chip("Cidade", { state.speed = 40f })
-            Chip("Estrada", { state.speed = 100f })
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Spacer(Modifier.weight(1f))
-            T("${state.speed.roundToInt()} km/h", 16.sp, if (state.moving) p.needle else p.up, FontWeight.Medium)
-        }
-        Slider(
-            value = state.speed, onValueChange = { state.speed = it }, valueRange = 0f..MAX_SPEED,
-            colors = SliderDefaults.colors(thumbColor = p.needle, activeTrackColor = p.needle, inactiveTrackColor = p.surface2),
-        )
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            T("Modo noite", 15.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Chip(if (state.night) "Ligado" else "Desligado", { state.night = !state.night })
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.align(Alignment.End)) {
             Box(
                 Modifier.clip(RoundedCornerShape(14.dp)).background(p.surface2).clickable {
-                    fieldKeys.forEach { values.getValue(it.first).value = prefs.getString(it.first, "") ?: "" }
+                    fields.forEach { values.getValue(it.key).value = prefs.getString(it.key) }
                 }.padding(horizontal = 18.dp, vertical = 12.dp)
             ) { T("Descartar", 14.sp, weight = FontWeight.Medium) }
             Box(
@@ -147,11 +206,51 @@ fun SettingsScreen(state: CarState, prefs: SettingsStore) {
                 }.padding(horizontal = 18.dp, vertical = 12.dp)
             ) { T("Salvar ajustes", 14.sp, p.needleInk, FontWeight.Medium) }
         }
+
+        T("Permissões", 15.sp, weight = FontWeight.Medium)
+        StatusRow(
+            "Localização, contatos e ligações",
+            if (state.gpsAllowed) "Localização liberada" else "Sem localização: mapa, clima e velocidade não funcionam",
+            state.gpsAllowed, "Permitir",
+        ) { actions.requestPermissions() }
+        StatusRow(
+            "Controle de música",
+            if (state.mediaAccess) "Liberado: o painel vê e controla o Spotify e outros players" else "Precisa de “acesso às notificações”",
+            state.mediaAccess, "Ativar",
+        ) { actions.requestMediaAccess() }
+        StatusRow(
+            "Assistente",
+            if (prefs.getString("gemini").isNotBlank()) "Usando o Gemini" else "Sem chave do Gemini: entende só comandos simples",
+            prefs.getString("gemini").isNotBlank(), null,
+        ) {}
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("Modo noite", 15.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Chip(if (state.night) "Ligado" else "Desligado", { state.night = !state.night })
+        }
+        T("Mapas © OpenStreetMap (OpenFreeMap) · Rotas OSRM · Clima Open-Meteo · Cotações Yahoo Finance · Notícias g1", 12.sp, p.muted)
     }
 }
 
 @Composable
-private fun Field(label: String, value: String, secret: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
+private fun StatusRow(title: String, detail: String, ok: Boolean, button: String?, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface2).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (ok) p.up else p.needle))
+        Column(Modifier.weight(1f)) {
+            T(title, 14.sp, weight = FontWeight.Medium)
+            T(detail, 13.sp, p.muted)
+        }
+        if (button != null && !ok) Chip(button, onClick)
+    }
+}
+
+@Composable
+private fun Field(label: String, hint: String, value: String, secret: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
     val p = LocalPalette.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         T(label, 13.sp, p.muted)
@@ -160,8 +259,18 @@ private fun Field(label: String, value: String, secret: Boolean, modifier: Modif
             textStyle = TextStyle(color = p.text, fontSize = 15.sp),
             cursorBrush = SolidColor(p.needle),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            modifier = Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(p.surface2)
-                .border(1.dp, p.line, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { inner ->
+                Box(
+                    Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(p.surface2)
+                        .border(1.dp, p.line, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty()) T(hint, 14.sp, p.muted.copy(alpha = .7f), maxLines = 1)
+                    inner()
+                }
+            },
         )
     }
 }
+

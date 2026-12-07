@@ -38,5 +38,7 @@ data class CarContext(
     val latitude: Double?,
     val longitude: Double?,
     val speedKmh: Double?,
-    val localTime: String
+    val localTime: String,
+    /** Situação do painel (clima, rota, música...) para o modelo responder perguntas. */
+    val extra: String = "",
 )

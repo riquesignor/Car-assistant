@@ -1,76 +1,56 @@
 package com.example.carinterface.assistant
 
-/** Catálogo de ferramentas do modo painel (MVP). O LLM só conhece estas. */
+/** Catálogo de ferramentas do painel. O LLM só conhece estas; quem executa é o CarController. */
 object CarTools {
-
-    val tocarMusica = ToolSpec(
-        name = "tocarMusica",
-        description = "Toca uma música, artista ou playlist no Spotify.",
-        parameters = mapOf(
-            "consulta" to ParamSpec(ParamType.STRING, "Nome da música, artista ou playlist"),
-            "artista" to ParamSpec(ParamType.STRING, "Artista, se mencionado")
-        ),
-        required = listOf("consulta")
-    )
-
-    val controlarReproducao = ToolSpec(
-        name = "controlarReproducao",
-        description = "Pausa, retoma, pula para a próxima ou volta a música atual.",
-        parameters = mapOf(
-            "acao" to ParamSpec(ParamType.STRING, "pausar, retomar, proxima ou anterior")
-        ),
-        required = listOf("acao")
-    )
 
     val navegarPara = ToolSpec(
         name = "navegarPara",
-        description = "Inicia a rota da posição atual até o destino informado, agora.",
-        parameters = mapOf(
-            "destino" to ParamSpec(ParamType.STRING, "Endereço ou nome do lugar")
-        ),
-        required = listOf("destino")
+        description = "Calcula a rota da posição atual até o destino e mostra no mapa. " +
+            "Use 'casa' ou 'trabalho' para os endereços salvos pelo motorista.",
+        parameters = mapOf("destino" to ParamSpec(ParamType.STRING, "Endereço, nome do lugar, 'casa' ou 'trabalho'")),
+        required = listOf("destino"),
     )
 
-    val todas = listOf(tocarMusica, controlarReproducao, navegarPara)
-}
+    val encerrarRota = ToolSpec(
+        name = "encerrarRota",
+        description = "Cancela a navegação atual.",
+        parameters = emptyMap(),
+    )
 
-/**
- * Executa as ações pedidas pelo LLM. Valida argumentos antes de agir.
- * Retorna um mapa que volta ao LLM como ToolResult.
- */
-class CarActionExecutor(
-    private val spotify: SpotifyController,
-    private val maps: MapsLauncher
-) {
-    suspend fun execute(call: ToolCall): Map<String, Any?> = when (call.name) {
-        "tocarMusica" -> {
-            val consulta = call.args["consulta"] as? String
-                ?: return mapOf("erro" to "consulta ausente")
-            spotify.play(consulta, call.args["artista"] as? String)
-            mapOf("ok" to true)
-        }
-        "controlarReproducao" -> {
-            val acao = call.args["acao"] as? String
-                ?: return mapOf("erro" to "acao ausente")
-            spotify.control(acao)
-            mapOf("ok" to true)
-        }
-        "navegarPara" -> {
-            val destino = call.args["destino"] as? String
-                ?: return mapOf("erro" to "destino ausente")
-            maps.startNavigation(destino)
-            mapOf("ok" to true)
-        }
-        else -> mapOf("erro" to "ferramenta desconhecida: ${call.name}")
-    }
-}
+    val tocarMusica = ToolSpec(
+        name = "tocarMusica",
+        description = "Procura e toca uma música, artista, álbum ou playlist no Spotify.",
+        parameters = mapOf("consulta" to ParamSpec(ParamType.STRING, "O que tocar, por exemplo 'Djavan' ou 'Oceano Djavan'")),
+        required = listOf("consulta"),
+    )
 
-/** Interfaces das integrações. Implementações reais ficam em outros arquivos. */
-interface SpotifyController {
-    suspend fun play(query: String, artist: String?)
-    suspend fun control(action: String)
-}
+    val controlarMusica = ToolSpec(
+        name = "controlarMusica",
+        description = "Controla o que está tocando no celular.",
+        parameters = mapOf("acao" to ParamSpec(ParamType.STRING, "Uma destas: pausar, tocar, proxima, anterior")),
+        required = listOf("acao"),
+    )
 
-interface MapsLauncher {
-    fun startNavigation(destination: String)
+    val ligarPara = ToolSpec(
+        name = "ligarPara",
+        description = "Liga para um contato da agenda do celular.",
+        parameters = mapOf("contato" to ParamSpec(ParamType.STRING, "Nome do contato como o motorista falou")),
+        required = listOf("contato"),
+    )
+
+    val abrirTela = ToolSpec(
+        name = "abrirTela",
+        description = "Mostra uma tela do painel. Vídeo só abre com o carro parado.",
+        parameters = mapOf("tela" to ParamSpec(ParamType.STRING, "Uma destas: inicio, mapa, video, ajustes")),
+        required = listOf("tela"),
+    )
+
+    val mudarTema = ToolSpec(
+        name = "mudarTema",
+        description = "Troca entre o modo dia (claro) e o modo noite (escuro).",
+        parameters = mapOf("modo" to ParamSpec(ParamType.STRING, "dia ou noite")),
+        required = listOf("modo"),
+    )
+
+    val todas = listOf(navegarPara, encerrarRota, tocarMusica, controlarMusica, ligarPara, abrirTela, mudarTema)
 }

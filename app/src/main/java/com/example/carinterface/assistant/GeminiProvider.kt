@@ -27,10 +27,13 @@ class GeminiProvider(
 
     private fun buildRequest(history: List<Turn>, tools: List<ToolSpec>, ctx: CarContext): JSONObject {
         val systemText = """
-            Você é o assistente de voz de um carro. Respostas curtas, em português, sem markdown.
-            Use as ferramentas para executar ações. Se faltar informação essencial, pergunte.
-            Contexto: hora ${ctx.localTime}, velocidade ${ctx.speedKmh ?: "desconhecida"} km/h,
-            posição ${ctx.latitude ?: "?"}, ${ctx.longitude ?: "?"}.
+            Você é o assistente de voz de um carro. Responda em português do Brasil, em uma ou duas frases
+            curtas, sem markdown, porque a resposta será falada enquanto a pessoa dirige.
+            Use as ferramentas para agir. Quando chamar uma ferramenta, diga também em poucas palavras o que fez.
+            Se faltar algo essencial, pergunte. Para perguntas sobre clima, rota ou música, use a situação abaixo.
+            Hora: ${ctx.localTime}. Velocidade: ${ctx.speedKmh?.let { "%.0f km/h".format(it) } ?: "desconhecida"}.
+            Posição: ${ctx.latitude ?: "?"}, ${ctx.longitude ?: "?"}.
+            ${ctx.extra}
         """.trimIndent()
 
         val contents = JSONArray()
@@ -57,13 +60,15 @@ class GeminiProvider(
                     .put("type", spec.type.name)
                     .put("description", spec.description))
             }
-            declarations.put(JSONObject()
+            val decl = JSONObject()
                 .put("name", tool.name)
                 .put("description", tool.description)
-                .put("parameters", JSONObject()
-                    .put("type", "OBJECT")
-                    .put("properties", props)
-                    .put("required", JSONArray(tool.required))))
+            // ferramenta sem argumentos vai sem "parameters"
+            if (tool.parameters.isNotEmpty()) decl.put("parameters", JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", props)
+                .apply { if (tool.required.isNotEmpty()) put("required", JSONArray(tool.required)) })
+            declarations.put(decl)
         }
 
         return JSONObject()
@@ -73,10 +78,11 @@ class GeminiProvider(
     }
 
     private fun parseReply(json: JSONObject): LlmReply {
-        val parts = json.getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
+        val parts = json.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: return LlmReply(null, emptyList())
 
         val speech = StringBuilder()
         val calls = mutableListOf<ToolCall>()

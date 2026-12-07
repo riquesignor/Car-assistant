@@ -112,14 +112,15 @@ fun ProgressLine(fraction: Float, track: Color, fill: Color, modifier: Modifier 
 /** Controles de música: anterior, tocar/pausar, próxima. */
 @Composable
 fun Transport(state: CarState, fg: Color, mainBg: Color, mainFg: Color) {
+    val actions = LocalActions.current
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(CarIcons.Prev, "Faixa anterior", { state.skip(-1) }, 40.dp, 20.dp, Color.Transparent, fg, null)
+        RoundIcon(CarIcons.Prev, "Faixa anterior", { actions.previous() }, 40.dp, 20.dp, Color.Transparent, fg, null)
         RoundIcon(
             if (state.playing) CarIcons.Pause else CarIcons.Play,
             "Pausar ou tocar",
-            { state.playing = !state.playing },
+            { actions.playPause() },
             46.dp, 20.dp, mainBg, mainFg, null,
         )
-        RoundIcon(CarIcons.Next, "Próxima faixa", { state.skip(1) }, 40.dp, 20.dp, Color.Transparent, fg, null)
+        RoundIcon(CarIcons.Next, "Próxima faixa", { actions.next() }, 40.dp, 20.dp, Color.Transparent, fg, null)
     }
 }

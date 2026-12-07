@@ -1,7 +1,7 @@
 package com.example.carinterface
 
+import android.Manifest
 import android.content.ActivityNotFoundException
-import com.example.carinterface.data.SettingsStore
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -14,18 +14,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import com.example.carinterface.data.SettingsStore
 import com.example.carinterface.ui.car.CarApp
 import com.example.carinterface.ui.car.CarState
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val state = CarState()
+    private lateinit var store: SettingsStore
+    private lateinit var controller: CarController
     private var tts: TextToSpeech? = null
 
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         state.listening = false
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (result.resultCode == RESULT_OK && !text.isNullOrBlank()) speak(state.handle(text))
+        if (result.resultCode == RESULT_OK && !text.isNullOrBlank()) controller.command(text)
+    }
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        controller.onResume()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,15 +45,36 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        val prefs = SettingsStore(this)
-        state.night = prefs.getBoolean("night", true)
-        state.userName = prefs.getString("name", "") ?: ""
+        store = SettingsStore(this)
+        state.night = store.getBoolean("night", true)
+        state.userName = store.getString("name")
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("pt-BR")
         }
 
-        setContent { CarApp(state, prefs, ::listen) }
+        controller = CarController(this, state, store, lifecycleScope, ::askPermissions)
+        controller.onSpeak = ::speak
+        controller.start()
+        askPermissions()
+
+        setContent { CarApp(state, store, controller, ::listen) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        controller.onResume()
+    }
+
+    private fun askPermissions() {
+        permissions.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.CALL_PHONE,
+            )
+        )
     }
 
     private fun listen() {
@@ -57,6 +86,7 @@ class MainActivity : ComponentActivity() {
         try {
             state.openVoice()
             state.listening = true
+            tts?.stop()
             speech.launch(intent)
         } catch (_: ActivityNotFoundException) {
             state.listening = false
@@ -69,6 +99,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        controller.stop()
         tts?.shutdown()
         super.onDestroy()
     }
